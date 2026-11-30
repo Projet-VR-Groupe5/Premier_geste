@@ -3,18 +3,35 @@ using UnityEngine;
 using UnityEngine.InputSystem;
 
 /// <summary>
-/// Abaisse la caméra pendant l'étape RCR, pour que l'utilisateur soit à hauteur de la victime,
-/// qu'il soit debout ou assis. La hauteur est relative : on descend depuis la hauteur actuelle.
+/// Pendant l'étape RCR, abaisse la vue pour que le joueur soit à hauteur de la victime couchée au sol.
+/// La descente s'adapte à la posture réelle : un joueur debout descend beaucoup,
+/// un joueur qui s'est déjà agenouillé (ou assis) ne descend presque pas.
 /// </summary>
 public class KneelHeightAdjuster : MonoBehaviour
 {
     public Transform cameraOffset;
 
-    [Tooltip("De combien la caméra descend quand on est à genoux (en mètres, valeur négative).")]
+    [Tooltip("Descente maximale de la vue (en mètres, valeur négative).")]
     public float kneelingHeight = -0.6f;
+
+    [Tooltip("Hauteur des yeux visée à genoux, au-dessus du sol (en mètres).")]
+    public float hauteurYeuxAGenoux = 1.0f;
+
+    [Tooltip("Dans Unity sans casque (simulateur XR) : hauteur des yeux du joueur debout (en mètres).")]
+    public float hauteurYeuxEditeur = 1.6f;
 
     private bool estAGenoux;
     private float hauteurAvantGenoux;
+
+    private void Start()
+    {
+#if UNITY_EDITOR
+        // Dans Unity sans casque, le simulateur XR met la tête au niveau du sol (vue au ras du sol) :
+        // on remonte la vue à hauteur d'homme. Sur le Quest, c'est le casque qui donne la vraie hauteur.
+        if (cameraOffset != null && !UnityEngine.XR.XRSettings.isDeviceActive && HauteurYeux() < 0.5f)
+            SetHauteur(cameraOffset.localPosition.y + hauteurYeuxEditeur - HauteurYeux());
+#endif
+    }
 
     private void OnEnable()
     {
@@ -45,7 +62,9 @@ public class KneelHeightAdjuster : MonoBehaviour
     {
         if (cameraOffset == null || estAGenoux) return;
         hauteurAvantGenoux = cameraOffset.localPosition.y;
-        SetHauteur(hauteurAvantGenoux + kneelingHeight);
+
+        float descente = Mathf.Clamp(HauteurYeux() - hauteurYeuxAGenoux, 0f, Mathf.Abs(kneelingHeight));
+        SetHauteur(hauteurAvantGenoux - descente);
         estAGenoux = true;
     }
 
@@ -54,6 +73,14 @@ public class KneelHeightAdjuster : MonoBehaviour
         if (cameraOffset == null || !estAGenoux) return;
         SetHauteur(hauteurAvantGenoux);
         estAGenoux = false;
+    }
+
+    // Hauteur réelle des yeux au-dessus du sol du joueur
+    private float HauteurYeux()
+    {
+        Transform origine = cameraOffset.parent != null ? cameraOffset.parent : cameraOffset;
+        Camera cam = Camera.main;
+        return cam != null ? cam.transform.position.y - origine.position.y : 1.6f;
     }
 
     private void SetHauteur(float y)

@@ -1,3 +1,4 @@
+using PremiersGestes.Interface;
 using PremiersGestes.Scenario;
 using TMPro;
 using UnityEngine;
@@ -15,9 +16,9 @@ public class PanneauConsignesController : MonoBehaviour
     public string[] consignesParEtape =
     {
         "Bienvenue ! Entraîne-toi : téléporte-toi, saisis un objet et appuie sur un bouton.",
-        "Une personne s'est effondrée. Vérifie d'abord que la zone est sans danger.",
-        "Approche-toi et tape sur l'épaule de la victime. Réagit-elle ?",
-        "Appelle le 911 avec le téléphone, puis envoie un passant chercher le DEA.",
+        "Un piéton vient d'être renversé devant le parc. Avant d'approcher, vérifie que la zone est sûre : regarde la voiture et la circulation des deux côtés.",
+        "Approche-toi sans déplacer la victime. Tape sur ses épaules et parle-lui fort : réagit-elle ? Respire-t-elle normalement ?",
+        "Sors ton téléphone de ta poche de poitrine et appelle le 911. Envoie aussi un passant chercher le DEA.",
         "Commence les compressions : appuie fort et vite au centre de la poitrine.",
         "Pose les électrodes du DEA et suis ses instructions.",
         "Les ambulanciers arrivent. Bravo ! Regarde ton bilan."
@@ -38,9 +39,21 @@ public class PanneauConsignesController : MonoBehaviour
 
     private void OnStepChanged(ScenarioStepId step)
     {
+        // Mode Examen : seulement le nom de l'étape, sans dire quoi faire
+        if (ModeJeu.EstExamen && NomsEtapes.EstEtapeDeSecours(step))
+        {
+            AfficherConsigne($"Étape {NomsEtapes.Numero(step)} / {NomsEtapes.NombreEtapes} : {NomsEtapes.Nom(step)}");
+            return;
+        }
+
+        AfficherConsigne(Consigne(step));
+    }
+
+    /// <summary>La consigne écrite d'une étape (utilisée aussi par le menu au poignet).</summary>
+    public string Consigne(ScenarioStepId step)
+    {
         int index = (int)step;
-        if (index < consignesParEtape.Length)
-            AfficherConsigne(consignesParEtape[index]);
+        return index >= 0 && index < consignesParEtape.Length ? consignesParEtape[index] : "";
     }
 
     public void AfficherConsigne(string consigne)

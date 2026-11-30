@@ -81,6 +81,9 @@ namespace PremiersGestes.Interface
             if (source == null) return;
             source.Stop(); // La nouvelle consigne coupe toujours l'ancienne
 
+            // Mode Examen : pas de consignes vocales pendant les gestes, seulement à l'accueil et à la fin
+            if (ModeJeu.EstExamen && NomsEtapes.EstEtapeDeSecours(step)) return;
+
             int index = (int)step;
             if (voixParEtape == null || index >= voixParEtape.Length || voixParEtape[index] == null)
             {
