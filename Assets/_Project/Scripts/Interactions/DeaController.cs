@@ -1,6 +1,9 @@
 using System.Collections;
+using PremiersGestes.Interface;
 using PremiersGestes.Scenario;
+using TMPro;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.XR.Interaction.Toolkit;
 using UnityEngine.XR.Interaction.Toolkit.Interactables;
 using UnityEngine.XR.Interaction.Toolkit.Interactors;
@@ -34,6 +37,9 @@ namespace PremiersGestes.Interactions
         [Tooltip("Durée de l'analyse (en secondes).")]
         public float dureeAnalyse = 3f;
 
+        [Tooltip("Optionnel : petit écran du DEA qui affiche ses instructions, comme un vrai appareil.")]
+        public TMP_Text ecran;
+
         private bool pret;
         private Coroutine analyse;
 
@@ -57,11 +63,38 @@ namespace PremiersGestes.Interactions
         {
             if (ScenarioManager.Instance == null || ScenarioManager.Instance.CurrentStep != ScenarioStepId.Aed) return;
 
+            // Test sans casque : F10 = poser les 2 électrodes, puis (analyse finie) donner le choc
+            if (Keyboard.current != null && Keyboard.current.f10Key.wasPressedThisFrame)
+            {
+                if (pret) Choc();
+                else PoserLesElectrodes();
+            }
+
             bool electrodesPosees = ElectrodesPosees();
             if (electrodesPosees && !pret && analyse == null)
                 analyse = StartCoroutine(Analyser());
             else if (!electrodesPosees && (pret || analyse != null))
                 Reinitialiser(); // Une électrode a été retirée : on recommence l'analyse
+        }
+
+        /// <summary>
+        /// Pose chaque électrode libre sur un emplacement vide, comme si le joueur l'y avait lâchée
+        /// (touche F10, pour tester dans Unity sans casque).
+        /// </summary>
+        public void PoserLesElectrodes()
+        {
+            if (emplacements == null) return;
+            XRGrabInteractable[] electrodes = GetComponentsInChildren<XRGrabInteractable>();
+            foreach (XRSocketInteractor emplacement in emplacements)
+            {
+                if (emplacement == null || emplacement.hasSelection || emplacement.interactionManager == null) continue;
+                foreach (XRGrabInteractable electrode in electrodes)
+                {
+                    if (!electrode.name.StartsWith("Electrode") || electrode.isSelected) continue;
+                    emplacement.interactionManager.SelectEnter((IXRSelectInteractor)emplacement, (IXRSelectInteractable)electrode);
+                    break;
+                }
+            }
         }
 
         private bool ElectrodesPosees()
@@ -76,12 +109,19 @@ namespace PremiersGestes.Interactions
 
         private IEnumerator Analyser()
         {
+            Ecrire("Analyse en cours…\nNe touchez pas la victime");
             Annoncer(annonceAnalyse);
             yield return new WaitForSeconds(dureeAnalyse);
             analyse = null;
             pret = true;
             if (voyantPret != null) voyantPret.SetActive(true);
+            Ecrire("Choc conseillé\nÉcartez-vous et appuyez\nsur le bouton rouge");
             Annoncer(annonceChoc);
+        }
+
+        private void Ecrire(string message)
+        {
+            if (ecran != null) ecran.text = message;
         }
 
         private void OnBoutonChoc(SelectEnterEventArgs args) => Choc();
@@ -100,8 +140,13 @@ namespace PremiersGestes.Interactions
 
         private void Annoncer(AudioClip annonce)
         {
-            if (hautParleur == null || annonce == null) return;
+            if (hautParleur == null) return;
             hautParleur.Stop();
+            if (annonce == null)
+            {
+                hautParleur.PlayOneShot(SonsSynthetiques.BipAigu); // Pas d'enregistrement : un bip, comme un vrai DEA
+                return;
+            }
             hautParleur.clip = annonce;
             hautParleur.Play();
         }
@@ -113,6 +158,11 @@ namespace PremiersGestes.Interactions
             pret = false;
             if (voyantPret != null) voyantPret.SetActive(false);
             if (hautParleur != null) hautParleur.Stop();
+
+            ScenarioStepId etape = ScenarioManager.Instance != null ? ScenarioManager.Instance.CurrentStep : ScenarioStepId.Welcome;
+            Ecrire(etape == ScenarioStepId.Aed ? "DEA allumé\nPosez les 2 électrodes\nsur la poitrine"
+                 : etape == ScenarioStepId.End ? "Choc délivré\nLes secours arrivent"
+                 : "");
         }
 
         [ContextMenu("Test : électrodes posées et analyse terminée")]
