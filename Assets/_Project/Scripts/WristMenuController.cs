@@ -1,5 +1,7 @@
+using PremiersGestes.Interactions;
 using PremiersGestes.Interface;
 using PremiersGestes.Scenario;
+using TMPro;
 using UnityEngine;
 using UnityEngine.Events;
 using UnityEngine.InputSystem;
@@ -44,6 +46,13 @@ public class WristMenuController : MonoBehaviour
     private Button boutonRecommencer;
     private Button boutonAccueil;
     private Button boutonRepeter;
+    private Button boutonExamen;
+    private Button boutonGifles;
+    private TMP_Text texteGifles;
+    private TMP_Text texteConsigne;
+    private TMP_Text ecranMontre;
+    private PanneauConsignesController panneauConsignes;
+    private float prochaineMiseAJourTexte;
     private GameObject fenetreConfirmation;
     private Transform cibleRegard;
     private HapticImpulsePlayer vibreur;
@@ -61,9 +70,27 @@ public class WristMenuController : MonoBehaviour
         boutonRecommencer = Relier("BoutonRecommencer", RestartStep);
         boutonAccueil = Relier("BoutonAccueil", DemanderRetourAccueil);
         boutonRepeter = Relier("BoutonRepeter", RepeterConsigne);
+        boutonExamen = Relier("BoutonExamen", CommencerExamen, false); // Ajouté par l'outil d'installation
+        boutonGifles = Relier("BoutonGifles", BasculerGifles, false);  // Option pour s'amuser, ajoutée par l'outil d'installation
+        texteGifles = boutonGifles != null ? boutonGifles.GetComponentInChildren<TMP_Text>(true) : null;
         Relier("BoutonOui", ConfirmerRetourAccueil);
         Relier("BoutonNon", FermerConfirmation);
         fenetreConfirmation = TrouverObjet("FenetreConfirmation");
+
+        // Le texte du menu affiche la consigne de l'étape en cours (au lieu d'une liste fixe)
+        GameObject zoneTexte = TrouverObjet("ConsignesMenu");
+        texteConsigne = zoneTexte != null ? zoneTexte.GetComponent<TMP_Text>() : null;
+        if (texteConsigne != null)
+        {
+            texteConsigne.enableAutoSizing = true;
+            texteConsigne.fontSizeMax = texteConsigne.fontSize;
+            texteConsigne.fontSizeMin = texteConsigne.fontSize * 0.4f;
+        }
+        panneauConsignes = FindAnyObjectByType<PanneauConsignesController>();
+
+        // Petit écran de montre, toujours visible quand le menu est fermé (ajouté par l'outil d'installation)
+        Transform montre = wristMenu.transform.parent != null ? wristMenu.transform.parent.Find("EcranMontre") : null;
+        ecranMontre = montre != null ? montre.GetComponent<TMP_Text>() : null;
 
         // Le joueur regarde le panneau (Canvas), pas le point d'attache sur la manette
         Canvas canvas = wristMenu.GetComponentInChildren<Canvas>(true);
@@ -102,6 +129,14 @@ public class WristMenuController : MonoBehaviour
         // Touche de test : F7 (M est déjà le bouton « menu » du simulateur XR)
         if (Keyboard.current != null && Keyboard.current.f7Key.wasPressedThisFrame)
             ToggleMenu();
+
+        // La chance de survie change avec le temps : on rafraîchit les textes deux fois par seconde
+        if (wristMenu != null && Time.time >= prochaineMiseAJourTexte)
+        {
+            prochaineMiseAJourTexte = Time.time + 0.5f;
+            if (wristMenu.activeSelf) MettreAJourTexte();
+            MettreAJourMontre();
+        }
 
         if (!automaticVisibility || wristMenu == null || mainCamera == null)
             return;
@@ -170,10 +205,72 @@ public class WristMenuController : MonoBehaviour
         bool accueil = etape == ScenarioStepId.Welcome;
         bool fin = etape == ScenarioStepId.End;
 
-        Montrer(boutonCommencer, accueil);              // Seulement avant de commencer
+        Montrer(boutonCommencer, accueil);              // Seulement avant de commencer (mode Guidé)
+        Montrer(boutonExamen, accueil);                 // Seulement avant de commencer (mode Examen)
         Montrer(boutonRecommencer, !accueil && !fin);   // Pendant le scénario
         Montrer(boutonAccueil, !accueil);               // Une fois le scénario commencé
-        Montrer(boutonRepeter, true);                   // Toujours
+        Montrer(boutonRepeter, accueil || !ModeJeu.EstExamen); // Pas d'aide en mode Examen
+        Montrer(boutonGifles, accueil || !ModeJeu.EstExamen);  // Pas de gifles en mode Examen
+        MettreAJourGifles();
+        MettreAJourTexte();
+    }
+
+    // « GIFLES : OUI » (orange) ou « GIFLES : NON » (gris)
+    private void MettreAJourGifles()
+    {
+        if (boutonGifles == null) return;
+        bool oui = GifleVisage.Activee;
+        if (texteGifles != null) texteGifles.text = oui ? "GIFLES : OUI" : "GIFLES : NON";
+        Image fond = boutonGifles.GetComponent<Image>();
+        if (fond != null) fond.color = oui ? new Color(0.9f, 0.45f, 0.15f) : new Color(0.38f, 0.4f, 0.45f);
+    }
+
+    /// <summary>Bouton « GIFLES » : active ou désactive l'option pour s'amuser (gifler la victime).</summary>
+    public void BasculerGifles()
+    {
+        GifleVisage.Activee = !GifleVisage.Activee;
+        Debug.Log($"Option gifles : {(GifleVisage.Activee ? "activée" : "désactivée")}");
+        MettreAJourGifles();
+    }
+
+    // Écran de montre : l'essentiel d'un coup d'œil, sans tourner le poignet
+    private void MettreAJourMontre()
+    {
+        if (ecranMontre == null || ScenarioManager.Instance == null) return;
+
+        bool visible = !wristMenu.activeSelf; // Le grand menu remplace la montre quand on la regarde
+        if (ecranMontre.gameObject.activeSelf != visible) ecranMontre.gameObject.SetActive(visible);
+        if (!visible) return;
+
+        ScenarioStepId etape = ScenarioManager.Instance.CurrentStep;
+        string survie = ChanceSurvie.Instance != null ? $"Survie {ChanceSurvie.Instance.Texte}" : "";
+        ecranMontre.text = etape == ScenarioStepId.Welcome ? "Regarde ta montre\npour commencer"
+                         : etape == ScenarioStepId.End ? $"Terminé !\n{survie}"
+                         : $"Étape {NomsEtapes.Numero(etape)}/{NomsEtapes.NombreEtapes}\n{survie}";
+    }
+
+    // Exemple : « Étape 4 / 5 : Massage cardiaque (RCR) », la consigne, puis « Chance de survie : 74 % »
+    private void MettreAJourTexte()
+    {
+        if (texteConsigne == null || ScenarioManager.Instance == null) return;
+
+        ScenarioStepId etape = ScenarioManager.Instance.CurrentStep;
+        if (etape == ScenarioStepId.Welcome)
+        {
+            texteConsigne.text = "Choisis ton mode :\nCOMMENCER = guidé, avec des aides\nMODE EXAMEN = sans aide";
+            return;
+        }
+
+        string survie = ChanceSurvie.Instance != null ? $"\nChance de survie : {ChanceSurvie.Instance.Texte}" : "";
+        if (etape == ScenarioStepId.End)
+        {
+            texteConsigne.text = "Bravo, c'est terminé !\nRegarde ton bilan." + survie;
+            return;
+        }
+
+        string titre = $"Étape {NomsEtapes.Numero(etape)} / {NomsEtapes.NombreEtapes} : {NomsEtapes.Nom(etape)}";
+        string consigne = !ModeJeu.EstExamen && panneauConsignes != null ? "\n" + panneauConsignes.Consigne(etape) : "";
+        texteConsigne.text = titre + consigne + survie;
     }
 
     private static void Montrer(Button bouton, bool visible)
@@ -196,8 +293,17 @@ public class WristMenuController : MonoBehaviour
             Afficher(!wristMenu.activeSelf);
     }
 
+    /// <summary>Bouton « Commencer » : scénario en mode Guidé (repères, aides, voix).</summary>
     public void Commencer()
     {
+        ModeJeu.Choisir(Mode.Guide);
+        if (ScenarioManager.Instance != null) ScenarioManager.Instance.StartScenario();
+    }
+
+    /// <summary>Bouton « Mode Examen » : scénario sans aucune aide.</summary>
+    public void CommencerExamen()
+    {
+        ModeJeu.Choisir(Mode.Examen);
         if (ScenarioManager.Instance != null) ScenarioManager.Instance.StartScenario();
     }
 
@@ -242,7 +348,7 @@ public class WristMenuController : MonoBehaviour
 
     // --- Recherche des éléments par leur nom ---
 
-    private Button Relier(string nom, UnityAction action)
+    private Button Relier(string nom, UnityAction action, bool obligatoire = true)
     {
         foreach (Button bouton in wristMenu.GetComponentsInChildren<Button>(true))
         {
@@ -251,7 +357,8 @@ public class WristMenuController : MonoBehaviour
             bouton.onClick.AddListener(action);
             return bouton;
         }
-        Debug.LogWarning($"[Menu poignet] Bouton « {nom} » introuvable dans {wristMenu.name}.", this);
+        if (obligatoire)
+            Debug.LogWarning($"[Menu poignet] Bouton « {nom} » introuvable dans {wristMenu.name}.", this);
         return null;
     }
 
