@@ -42,6 +42,13 @@ crashlytics-build.properties
 *.aab
 *.unitypackage
 
+# --- Fichiers temporaires du build Android (CMake / Gradle de Unity 6)
+.utmp/
+
+# --- Sauvegardes de secours de Unity après un plantage (scènes « 0.unity »…)
+/[Aa]ssets/_Recovery/
+/[Aa]ssets/_Recovery.meta
+
 # --- Système
 .DS_Store
 Thumbs.db

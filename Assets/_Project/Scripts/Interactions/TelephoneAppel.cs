@@ -25,8 +25,28 @@ namespace PremiersGestes.Interactions
         [Range(0f, 3f)]
         public float pauseEntreRepliques = 0.6f;
 
+        [Tooltip("Optionnel : bulle de sous-titres au-dessus du téléphone (le dialogue s'affiche même sans voix enregistrée).")]
+        public SousTitres sousTitres;
+
+        [Tooltip("Ce que dit le répartiteur, affiché en sous-titres pendant l'appel.")]
+        [TextArea(1, 3)]
+        public string[] textesRepliques =
+        {
+            "9-1-1, quelle est votre urgence ?",
+            "Quelle est l'adresse exacte où vous vous trouvez ?",
+            "La personne est-elle consciente ? Respire-t-elle normalement ?",
+            "Une ambulance est en route. Commencez le massage cardiaque, je reste avec vous."
+        };
+
+        [Tooltip("Durée minimale d'affichage d'une réplique (en secondes).")]
+        public float dureeMinReplique = 3f;
+
         private XRGrabInteractable grab;
         private Coroutine appel;
+        private bool enAppel;
+
+        /// <summary>Vrai pendant que le répartiteur parle (l'aide automatique attend la fin de l'appel).</summary>
+        public bool AppelEnCours => appel != null;
 
         private void Awake()
         {
@@ -64,6 +84,22 @@ namespace PremiersGestes.Interactions
         private IEnumerator Appel()
         {
             if (GuideVocal.Instance != null) GuideVocal.Instance.Arreter(); // Une seule voix à la fois
+            enAppel = true;
+
+            // Durée des voix enregistrées, pour caler les sous-titres dessus
+            float dureeVoix = 0f;
+            if (repliques != null)
+                foreach (AudioClip replique in repliques)
+                    if (replique != null) dureeVoix += replique.length + pauseEntreRepliques;
+
+            float dureeSousTitres = 0f;
+            int nombreTextes = textesRepliques != null ? textesRepliques.Length : 0;
+            if (sousTitres != null && nombreTextes > 0)
+            {
+                float parReplique = Mathf.Max(dureeMinReplique, dureeVoix / nombreTextes);
+                dureeSousTitres = parReplique * nombreTextes;
+                StartCoroutine(AfficherSousTitres(parReplique));
+            }
 
             bool aParle = false;
             if (repliques != null)
@@ -77,18 +113,35 @@ namespace PremiersGestes.Interactions
                     yield return new WaitForSeconds(replique.length + pauseEntreRepliques);
                 }
             }
-            if (!aParle) yield return new WaitForSeconds(1f); // Pas encore d'enregistrement : on valide quand même
+
+            // On attend la fin des sous-titres (ou 1 s s'il n'y a ni voix ni texte)
+            float reste = Mathf.Max(dureeSousTitres - dureeVoix, aParle ? 0f : 1f);
+            if (reste > 0f) yield return new WaitForSeconds(reste);
+            enAppel = false;
+            if (sousTitres != null) sousTitres.Masquer();
 
             appel = null;
             if (ScenarioManager.Instance != null)
                 ScenarioManager.Instance.TryCompleteStep(ScenarioStepId.CallForHelp);
         }
 
+        private IEnumerator AfficherSousTitres(float parReplique)
+        {
+            foreach (string texte in textesRepliques)
+            {
+                if (!enAppel) yield break; // Appel interrompu (étape changée ou recommencée)
+                sousTitres.Dire(texte);
+                yield return new WaitForSeconds(parReplique);
+            }
+        }
+
         private void Raccrocher()
         {
+            enAppel = false;
             if (appel != null) StopCoroutine(appel);
             appel = null;
             hautParleur.Stop();
+            if (sousTitres != null) sousTitres.Masquer();
         }
 
         [ContextMenu("Test : décrocher")]

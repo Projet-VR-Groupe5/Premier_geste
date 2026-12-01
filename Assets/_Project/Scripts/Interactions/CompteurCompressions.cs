@@ -3,13 +3,17 @@ using PremiersGestes.Scenario;
 using TMPro;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.XR.Hands;
 using UnityEngine.XR.Interaction.Toolkit.Inputs.Haptics;
 
 namespace PremiersGestes.Interactions
 {
     /// <summary>
     /// Étape « RCR » (Cpr) : compte les compressions quand le joueur pousse avec les mains sur la poitrine de la victime.
-    /// Mesure la profondeur (mouvement vers le bas des manettes) et le rythme (compressions par minute).
+    /// Les deux mains doivent être posées l'une sur l'autre au centre de la poitrine : les deux manettes,
+    /// ou les vraies mains suivies par le casque (manettes posées). Si une vraie main est cachée par l'autre
+    /// et n'est plus suivie, une seule suffit.
+    /// Mesure la profondeur (mouvement vers le bas des mains) et le rythme (compressions par minute).
     /// Après 30 compressions, l'étape est terminée et le résultat est envoyé au bilan.
     /// Touche de test : F8 = une compression parfaite.
     /// </summary>
@@ -24,6 +28,8 @@ namespace PremiersGestes.Interactions
         public Transform mainDroite;
         [Tooltip("Optionnel : texte près de la victime qui affiche le compteur et le rythme.")]
         public TMP_Text affichage;
+        [Tooltip("Vraies mains suivies par le casque : XR Origin > Camera Offset > Main gauche (suivi) / Main droite (suivi).")]
+        public XRHandTrackingEvents[] mainsSuivies;
 
         [Header("Réglages")]
         public int compressionsAFaire = 30;
@@ -37,7 +43,26 @@ namespace PremiersGestes.Interactions
         public float profondeurCible = 0.05f;
         public float rythmeMin = 100f;
         public float rythmeMax = 120f;
+        [Tooltip("Jusqu'où la main peut descendre sous le point de compression (en mètres) : on peut « enfoncer » la poitrine.")]
+        public float profondeurSousPoint = 0.3f;
 
+        /// <summary>À chaque compression : bonne ou non, profondeur (m) et rythme (compressions/min, 0 pour la première).</summary>
+        public event System.Action<bool, float, float> CompressionComptee;
+
+        /// <summary>Moment (Time.time) de la première compression de l'étape, -1 s'il n'y en a pas encore.</summary>
+        public float PremiereCompression { get; private set; } = -1f;
+        public int Total => total;
+        public int Bonnes => bonnes;
+        public float RythmeMoyen => nombreIntervalles > 0 ? 60f / (sommeIntervalles / nombreIntervalles) : 0f;
+
+        /// <summary>Vrai quand les mains sont posées sur la poitrine (pendant l'étape RCR).</summary>
+        public bool MainsPosees { get; private set; }
+        /// <summary>Vrai si ce sont les manettes qui servent (faux avec les vraies mains suivies par le casque).</summary>
+        public bool AvecManettes { get; private set; } = true;
+        /// <summary>De combien les mains sont descendues depuis le haut de la compression en cours (en mètres).</summary>
+        public float Enfoncement { get; private set; }
+
+        private Transform[] paumes;
         private int total;
         private int bonnes;
         private float derniereCompression = -1f;
@@ -60,28 +85,39 @@ namespace PremiersGestes.Interactions
         private void OnStepChanged(ScenarioStepId step)
         {
             if (step == ScenarioStepId.Cpr) Reinitialiser(); // Au début ou si on recommence l'étape
-            if (affichage != null) affichage.gameObject.SetActive(step == ScenarioStepId.Cpr);
+            // Le compteur et ses conseils sont une aide : cachés en mode Examen
+            if (affichage != null) affichage.gameObject.SetActive(step == ScenarioStepId.Cpr && !ModeJeu.EstExamen);
         }
 
         private void Update()
         {
-            if (ScenarioManager.Instance == null || ScenarioManager.Instance.CurrentStep != ScenarioStepId.Cpr) return;
+            if (ScenarioManager.Instance == null || ScenarioManager.Instance.CurrentStep != ScenarioStepId.Cpr)
+            {
+                MainsPosees = false;
+                Enfoncement = 0f;
+                return;
+            }
 
             if (Keyboard.current != null && Keyboard.current.f8Key.wasPressedThisFrame)
                 CompterCompression(profondeurCible); // Test sans casque
 
-            if (pointCompression == null || !MainSurLaPoitrine(out float y))
+            float y = 0f;
+            MainsPosees = pointCompression != null && MainsSurLaPoitrine(out y);
+            if (!MainsPosees)
             {
                 enfonce = false;
                 haut = float.NaN;
+                Enfoncement = 0f;
                 return;
             }
 
             if (float.IsNaN(haut))
             {
                 haut = y;
+                Enfoncement = 0f;
                 return;
             }
+            Enfoncement = Mathf.Max(0f, haut - y);
 
             if (!enfonce)
             {
@@ -100,21 +136,73 @@ namespace PremiersGestes.Interactions
             }
         }
 
-        // Hauteur de la main la plus basse posée sur la poitrine
-        private bool MainSurLaPoitrine(out float y)
+        // Les deux mains sont-elles posées sur la poitrine ? « y » est alors leur hauteur moyenne.
+        // Avec les vraies mains suivies par le casque, on n'utilise qu'elles (les manettes sont posées).
+        // Sinon, on utilise les manettes tenues en main (actives).
+        private bool MainsSurLaPoitrine(out float y)
         {
-            y = float.MaxValue;
-            bool trouvee = false;
-            foreach (Transform main in new[] { mainGauche, mainDroite })
+            int disponibles = 0, posees = 0;
+            float somme = 0f;
+
+            bool vraiesMains = false;
+            for (int i = 0; mainsSuivies != null && i < mainsSuivies.Length; i++)
             {
-                if (main == null) continue;
-                Vector3 ecart = main.position - pointCompression.position;
-                float horizontal = new Vector2(ecart.x, ecart.z).magnitude;
-                if (horizontal > rayon || ecart.y < -0.15f || ecart.y > hauteurMax) continue;
-                y = Mathf.Min(y, main.position.y);
-                trouvee = true;
+                if (Paume(i) != null) vraiesMains = true;
             }
-            return trouvee;
+
+            if (vraiesMains)
+            {
+                for (int i = 0; i < mainsSuivies.Length; i++)
+                {
+                    Transform paume = Paume(i);
+                    if (paume == null) continue;
+                    disponibles++;
+                    if (!SurLaPoitrine(paume.position)) continue;
+                    posees++;
+                    somme += paume.position.y;
+                }
+            }
+            else
+            {
+                for (int i = 0; i < 2; i++)
+                {
+                    Transform main = i == 0 ? mainGauche : mainDroite;
+                    if (main == null || !main.gameObject.activeInHierarchy) continue;
+                    disponibles++;
+                    if (!SurLaPoitrine(main.position)) continue;
+                    posees++;
+                    somme += main.position.y;
+                }
+            }
+
+            AvecManettes = !vraiesMains;
+            y = posees > 0 ? somme / posees : 0f;
+            // Les deux mains l'une sur l'autre ; une seule si l'autre n'est pas disponible
+            return posees > 0 && posees >= Mathf.Min(2, disponibles);
+        }
+
+        private bool SurLaPoitrine(Vector3 position)
+        {
+            Vector3 ecart = position - pointCompression.position;
+            float horizontal = new Vector2(ecart.x, ecart.z).magnitude;
+            return horizontal <= rayon && ecart.y >= -profondeurSousPoint && ecart.y <= hauteurMax;
+        }
+
+        // Le centre de la paume d'une vraie main, ou null si le casque ne la suit pas en ce moment
+        private Transform Paume(int index)
+        {
+            XRHandTrackingEvents main = mainsSuivies[index];
+            if (main == null || !main.isActiveAndEnabled || !main.handIsTracked) return null;
+
+            if (paumes == null || paumes.Length != mainsSuivies.Length) paumes = new Transform[mainsSuivies.Length];
+            if (paumes[index] == null)
+            {
+                foreach (Transform t in main.GetComponentsInChildren<Transform>(true))
+                {
+                    if (t.name.EndsWith("Palm")) { paumes[index] = t; break; }
+                }
+            }
+            return paumes[index];
         }
 
         private void CompterCompression(float profondeur)
@@ -131,11 +219,13 @@ namespace PremiersGestes.Interactions
                 }
             }
             derniereCompression = Time.time;
+            if (PremiereCompression < 0f) PremiereCompression = Time.time;
 
             total++;
             bool bonneProfondeur = profondeur >= profondeurCible;
             bool bonRythme = rythme == 0f || (rythme >= rythmeMin && rythme <= rythmeMax);
             if (bonneProfondeur && bonRythme) bonnes++;
+            CompressionComptee?.Invoke(bonneProfondeur && bonRythme, profondeur, rythme);
 
             Vibrer(mainGauche);
             Vibrer(mainDroite);
@@ -182,6 +272,7 @@ namespace PremiersGestes.Interactions
             nombreIntervalles = 0;
             enfonce = false;
             haut = float.NaN;
+            PremiereCompression = -1f;
             if (affichage != null) affichage.text = $"0 / {compressionsAFaire}";
         }
 
