@@ -20,6 +20,12 @@ namespace PremiersGestes.Scenario
         [Tooltip("Où il se trouve quand le scénario commence (près de l'accident, tourné vers la rue).")]
         public Transform pointScenario;
 
+        [Tooltip("Le point « près de la victime » (à genoux à côté de sa poitrine), pour le bouton de la montre.")]
+        public Transform pointVictime;
+
+        [Tooltip("Le centre de la poitrine de la victime : le joueur s'y retrouve tourné.")]
+        public Transform poitrine;
+
         [Tooltip("Durée du fondu au noir, dans chaque sens (en secondes).")]
         [Range(0f, 1f)]
         public float dureeFondu = 0.25f;
@@ -63,6 +69,17 @@ namespace PremiersGestes.Scenario
                 Aller(pointScenario.position, pointScenario.forward);
             else if (retourAccueil && accueilConnu)
                 Aller(accueil.position, accueil.rotation * Vector3.forward);
+        }
+
+        /// <summary>
+        /// Bouton « Près de la victime » de la montre : le joueur se retrouve à genoux à côté d'elle, tourné vers sa poitrine
+        /// (utile avec les vraies mains : sans manette, on ne peut pas se téléporter).
+        /// </summary>
+        public void AllerPresDeLaVictime()
+        {
+            if (pointVictime == null) return;
+            Vector3 regard = poitrine != null ? poitrine.position - pointVictime.position : pointVictime.forward;
+            Aller(pointVictime.position, regard);
         }
 
         private void Aller(Vector3 sol, Vector3 regard)

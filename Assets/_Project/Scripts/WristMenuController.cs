@@ -57,6 +57,23 @@ public class WristMenuController : MonoBehaviour
     private Transform cibleRegard;
     private HapticImpulsePlayer vibreur;
     private float tempsCondition;
+    private bool montreRemplacee;
+
+    /// <summary>
+    /// La montre connectée (MontreConnectee) remplace ce menu : il reste caché, ainsi que son petit écran.
+    /// Ses actions (Commencer, Mode Examen, Gifles…) servent toujours : la montre les appelle.
+    /// </summary>
+    public void RemplacerParLaMontre()
+    {
+        montreRemplacee = true;
+        automaticVisibility = false;
+        FermerConfirmation();
+        if (wristMenu != null) wristMenu.SetActive(false);
+        if (ecranMontre != null) ecranMontre.gameObject.SetActive(false);
+    }
+
+    /// <summary>Vrai quand la montre connectée remplace ce menu.</summary>
+    public bool RemplaceParLaMontre => montreRemplacee;
 
     private void Awake()
     {
@@ -238,7 +255,7 @@ public class WristMenuController : MonoBehaviour
     {
         if (ecranMontre == null || ScenarioManager.Instance == null) return;
 
-        bool visible = !wristMenu.activeSelf; // Le grand menu remplace la montre quand on la regarde
+        bool visible = !wristMenu.activeSelf && !montreRemplacee; // Le grand menu remplace la montre quand on la regarde
         if (ecranMontre.gameObject.activeSelf != visible) ecranMontre.gameObject.SetActive(visible);
         if (!visible) return;
 
@@ -289,7 +306,7 @@ public class WristMenuController : MonoBehaviour
     /// <summary>Affiche ou cache le menu à la main (seulement si l'affichage automatique est désactivé).</summary>
     public void ToggleMenu()
     {
-        if (wristMenu != null && !automaticVisibility)
+        if (wristMenu != null && !automaticVisibility && !montreRemplacee)
             Afficher(!wristMenu.activeSelf);
     }
 
