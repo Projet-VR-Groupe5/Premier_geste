@@ -29,6 +29,20 @@ namespace PremiersGestes.Interactions
         private float[] tempsRegarde;
         private bool[] vu;
 
+        /// <summary>Nombre de dangers à regarder.</summary>
+        public int NombrePoints => vu != null ? vu.Length : 0;
+
+        /// <summary>Nombre de dangers déjà regardés.</summary>
+        public int NombreVus
+        {
+            get
+            {
+                int n = 0;
+                if (vu != null) foreach (bool v in vu) if (v) n++;
+                return n;
+            }
+        }
+
         private void Awake()
         {
             int n = pointsARegarder != null ? pointsARegarder.Length : 0;

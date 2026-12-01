@@ -40,6 +40,17 @@ namespace PremiersGestes.Interactions
         [Tooltip("Vitesse à laquelle le corps se remet face à la tête.")]
         public float recentrage = 0.5f;
 
+        [Header("Stabilité")]
+        [Tooltip("Lissage dans la poche (en secondes) : le suivi de la tête tremble un peu.")]
+        [Range(0f, 0.3f)]
+        public float lissagePoche = 0.1f;
+        [Tooltip("Lissage dans la vraie main (en secondes) : le suivi des doigts tremble un peu.")]
+        [Range(0f, 0.2f)]
+        public float lissageMain = 0.05f;
+
+        // Des yeux au pivot du cou (repère de la tête) : la tête tourne autour du cou, pas autour des yeux
+        private static readonly Vector3 CouVersYeux = new Vector3(0f, 0.075f, 0.08f);
+
         /// <summary>Le centre du téléphone (son point d'origine peut être au bout du modèle).</summary>
         public Vector3 Centre
         {
@@ -47,7 +58,13 @@ namespace PremiersGestes.Interactions
         }
 
         /// <summary>Vrai quand le téléphone est rangé dans la poche (ni tenu, ni en train d'y retourner).</summary>
-        public bool DansLaPoche => grab != null && !grab.isSelected && !retour;
+        public bool DansLaPoche => grab != null && !grab.isSelected && !retour && !tenuALaMain;
+
+        /// <summary>Vrai quand une vraie main (manettes posées) tient le téléphone en le pinçant.</summary>
+        public bool TenuALaMain => tenuALaMain;
+
+        /// <summary>Vrai quand le téléphone est dans une main : manette (bouton de prise) ou vraie main.</summary>
+        public bool EnMain => (grab != null && grab.isSelected) || tenuALaMain;
 
         private XRGrabInteractable grab;
         private Transform repere, bulle;        // Repère bleu du mode Guidé, sous-titres du 911
@@ -66,6 +83,9 @@ namespace PremiersGestes.Interactions
         private float lacetCorps; // Direction du corps, par rapport à l'XR Origin (en degrés)
         private bool lacetConnu;
         private bool retour;
+        private bool tenuALaMain;
+        private bool placeConnue;
+        private Renderer[] rendusRepere;
 
         private void Awake()
         {
@@ -192,24 +212,61 @@ namespace PremiersGestes.Interactions
         private void LateUpdate()
         {
             if (tete == null) return;
-            if (!grab.isSelected) // Tenu en main : c'est la main qui le porte
+            if (!grab.isSelected && !tenuALaMain) // Tenu en main : c'est la main qui le porte
             {
                 float solY = origine != null ? origine.position.y : 0f;
-                Pose poche = Poche(tete.position, Corps(), solY);
+                Quaternion corps = Corps();
+                Pose poche = Poche(YeuxStables(corps), corps, solY);
                 if (retour)
                 {
                     // Il revient dans la poche en un instant
-                    float suivi = 1f - Mathf.Exp(-14f * Time.deltaTime);
-                    transform.SetPositionAndRotation(Vector3.Lerp(transform.position, poche.position, suivi),
-                                                     Quaternion.Slerp(transform.rotation, poche.rotation, suivi));
+                    Suivre(poche, 1f / 14f, false);
                     if ((transform.position - poche.position).sqrMagnitude < 0.0001f) retour = false;
                 }
                 else
                 {
-                    transform.SetPositionAndRotation(poche.position, poche.rotation);
+                    Suivre(poche, lissagePoche, true);
                 }
             }
             PlacerAccessoires();
+        }
+
+        // Les yeux « tête droite » : là où seraient les yeux si la tête était droite et tournée comme le corps.
+        // Quand on baisse la tête pour regarder sa poche, les yeux avancent et descendent : la poche, elle, ne bouge pas.
+        private Vector3 YeuxStables(Quaternion corps)
+        {
+            Vector3 cou = tete.position - tete.rotation * CouVersYeux;
+            return cou + corps * CouVersYeux;
+        }
+
+        // Va vers la place voulue en douceur, dans le repère du joueur (pas de retard quand il marche ou tourne).
+        // Un grand écart (téléportation, rotation d'un coup) est suivi tout de suite.
+        private void Suivre(Pose cible, float duree, bool sauterSiLoin)
+        {
+            Pose actuelle = VersJoueur(new Pose(transform.position, transform.rotation));
+            Pose voulue = VersJoueur(cible);
+            bool loin = (actuelle.position - voulue.position).sqrMagnitude > 0.3f * 0.3f || Quaternion.Angle(actuelle.rotation, voulue.rotation) > 30f;
+            if (!placeConnue || duree <= 0f || (sauterSiLoin && loin))
+            {
+                transform.SetPositionAndRotation(cible.position, cible.rotation);
+                placeConnue = true;
+                return;
+            }
+            float k = 1f - Mathf.Exp(-Time.deltaTime / duree);
+            Pose lissee = DuJoueur(new Pose(Vector3.Lerp(actuelle.position, voulue.position, k), Quaternion.Slerp(actuelle.rotation, voulue.rotation, k)));
+            transform.SetPositionAndRotation(lissee.position, lissee.rotation);
+        }
+
+        private Pose VersJoueur(Pose monde)
+        {
+            if (origine == null) return monde;
+            return new Pose(origine.InverseTransformPoint(monde.position), Quaternion.Inverse(origine.rotation) * monde.rotation);
+        }
+
+        private Pose DuJoueur(Pose locale)
+        {
+            if (origine == null) return locale;
+            return new Pose(origine.TransformPoint(locale.position), origine.rotation * locale.rotation);
         }
 
         // Le repère bleu reste au-dessus du téléphone, quelle que soit sa position.
@@ -217,9 +274,10 @@ namespace PremiersGestes.Interactions
         // sinon au-dessus du téléphone.
         public void PlacerAccessoires()
         {
-            if (!accessoiresCherches)
+            if (!accessoiresCherches || (repere != null && repere.parent != transform))
             {
                 repere = transform.Find("Repere");
+                rendusRepere = null;
                 bulle = transform.Find("BulleTelephone");
                 accessoiresCherches = true;
             }
@@ -227,7 +285,15 @@ namespace PremiersGestes.Interactions
             Vector3 centre = transform.TransformPoint(centreLocal);
             // Le repère flotte juste au-delà du haut du téléphone : il ne cache pas l'écran
             Vector3 haut = formeConnue ? transform.TransformDirection(axeLongueur).normalized : Vector3.up;
-            if (repere != null) repere.position = centre + haut * (demiLongueur + 0.05f);
+            if (repere != null)
+            {
+                repere.position = centre + haut * (demiLongueur + 0.05f);
+                // Une fois en main, le repère ne sert plus : il cacherait l'écran du téléphone
+                if (rendusRepere == null || rendusRepere.Length == 0) rendusRepere = repere.GetComponentsInChildren<Renderer>(true);
+                bool montrer = !EnMain;
+                foreach (Renderer rendu in rendusRepere)
+                    if (rendu != null && rendu.enabled != montrer) rendu.enabled = montrer;
+            }
             if (bulle == null || tete == null) return;
             Vector3 versTelephone = centre - tete.position;
             if (versTelephone.sqrMagnitude < 0.6f * 0.6f) // Dans la poche de poitrine ou à l'oreille : lisible devant soi
@@ -258,9 +324,46 @@ namespace PremiersGestes.Interactions
             if (grab != null && grab.isSelected && grab.interactionManager != null)
                 grab.interactionManager.CancelInteractableSelection((IXRSelectInteractable)grab);
             retour = false;
+            tenuALaMain = false;
             if (tete == null) return;
-            Pose poche = Poche(tete.position, Corps(), origine != null ? origine.position.y : 0f);
+            Quaternion corps = Corps();
+            Pose poche = Poche(YeuxStables(corps), corps, origine != null ? origine.position.y : 0f);
             transform.SetPositionAndRotation(poche.position, poche.rotation);
+            placeConnue = true;
+        }
+
+        /// <summary>
+        /// Une vraie main tient le téléphone (manettes posées, pouce et index serrés) : son centre est placé
+        /// au point de prise, debout, l'écran tourné vers les yeux. À appeler à chaque image tant que la main le tient.
+        /// </summary>
+        public void TenirALaMain(Vector3 centre, Vector3 yeux)
+        {
+            Initialiser();
+            bool dejaEnMain = tenuALaMain;
+            tenuALaMain = true;
+            retour = false;
+            Quaternion rotation = transform.rotation;
+            if (formeConnue)
+            {
+                Vector3 versYeux = yeux - centre;
+                if (versYeux.sqrMagnitude < 1e-6f) versYeux = Vector3.back;
+                versYeux.Normalize();
+                Vector3 haut = Vector3.ProjectOnPlane(Vector3.up, versYeux);
+                if (haut.sqrMagnitude < 1e-4f) haut = Vector3.forward;
+                rotation = Quaternion.LookRotation(haut.normalized, versYeux) * Quaternion.Inverse(Quaternion.LookRotation(axeLongueur, axeFace));
+            }
+            Vector3 position = centre - rotation * Vector3.Scale(centreLocal, transform.lossyScale);
+            // Le suivi des doigts tremble : le téléphone suit la main en douceur (la première image, il vient tout de suite)
+            if (dejaEnMain) Suivre(new Pose(position, rotation), lissageMain, true);
+            else transform.SetPositionAndRotation(position, rotation);
+        }
+
+        /// <summary>La vraie main lâche le téléphone : il retourne dans la poche.</summary>
+        public void LacherDeLaMain()
+        {
+            if (!tenuALaMain) return;
+            tenuALaMain = false;
+            retour = true;
         }
 
         /// <summary>

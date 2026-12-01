@@ -81,6 +81,8 @@ namespace PremiersGestes.EditorTools
             InstallerAccident(scene, rapport);          // Après la borne : l'ambulancier arrive par la rue
             InstallerVueAccident(scene, rapport);       // « Commencer » : le joueur près du portail, face à l'accident
             InstallerGifle(scene, rapport);             // Option pour s'amuser : gifler la victime (bouton de la montre)
+            InstallerMontreEtMains(scene, rapport);     // Montre connectée, gestes avec les vraies mains, électrodes bien visibles
+            InstallerSolEtVictime(scene, rapport);      // Rester au sol en marchant ; la victime bouge sous le massage
             DegagerPanneaux(scene, rapport);            // Plus rien en travers du regard (après la vue : les consignes s'y placent)
 
             Undo.CollapseUndoOperations(groupe);
@@ -368,16 +370,25 @@ namespace PremiersGestes.EditorTools
 
             int deplacees = 0;
             // Bas du sternum, à la surface de la poitrine : là où on pose les mains pour la RCR
-            deplacees += PlacerMonde(gestes.transform, "PointCompression",
-                SurLaPeau(peau, Vector3.Lerp(poitrine.position, hautPoitrine.position, 0.4f) + devant * 0.11f, 0.01f));
+            Vector3 sternum = SurLaPeau(peau, Vector3.Lerp(poitrine.position, hautPoitrine.position, 0.4f) + devant * 0.11f, 0.01f);
+            deplacees += PlacerMonde(gestes.transform, "PointCompression", sternum);
             // Épaule droite : là où on tape pour vérifier si la victime réagit
             deplacees += PlacerMonde(gestes.transform, "Epaule", SurLaPeau(peau, epauleDroite.position + devant * 0.06f, 0.02f));
             // Électrode 1 : sous la clavicule droite
             deplacees += PlacerMonde(gestes.transform, "EmplacementDroite",
                 SurLaPeau(peau, Vector3.Lerp(hautPoitrine.position, epauleDroite.position, 0.5f) + versPieds * 0.05f + devant * 0.1f, 0.01f));
-            // Électrode 2 : côté gauche, sous l'aisselle
-            deplacees += PlacerMonde(gestes.transform, "EmplacementGauche",
-                SurLaPeau(peau, epauleGauche.position + versPieds * 0.15f + devant * 0.04f, 0.01f));
+            // Électrode 2 : côté gauche sous l'aisselle, à la hauteur du bas du sternum (position « antérolatérale »).
+            // Sur la peau du torse seulement (les bras un peu écartés ne comptent pas), au bord gauche de la poitrine
+            // sans descendre trop bas sur le côté : visible et atteignable depuis le côté droit de la victime.
+            Vector3 niveauBasSternum = Vector3.Lerp(poitrine.position, hautPoitrine.position, 0.4f);
+            Vector3 versGauche = Vector3.ProjectOnPlane(Vector3.ProjectOnPlane(epauleGauche.position - hautPoitrine.position, versPieds), devant).normalized;
+            List<Vector3> torse = SommetsDuTorse(victime, Os(victime, HumanBodyBones.Spine, "Spine"), poitrine, hautPoitrine);
+            bool surLeTorse = BordDeLaPoitrine(torse, niveauBasSternum, versPieds, versGauche, sternum.y - 0.07f, out Vector3 bord);
+            Vector3 aisselle = surLeTorse
+                ? SurLaPeau(torse, bord - versGauche * 0.015f, 0.01f, 0.025f) // Un peu vers l'intérieur : sur la peau, pas au ras du bord
+                : SurLaPeau(peau, niveauBasSternum + versGauche * 0.12f + devant * 0.1f, 0.01f, 0.03f);
+            deplacees += PlacerMonde(gestes.transform, "EmplacementGauche", aisselle);
+            if (!surLeTorse) rapport.AppendLine("  Attention : peau du torse introuvable, rond de l'aisselle placé à 12 cm du milieu de la poitrine.");
 
             rapport.AppendLine(deplacees > 0
                 ? $"- Zones sur le corps : {deplacees} placée(s) sur le squelette (poitrine, épaule droite, électrodes)."
@@ -400,10 +411,51 @@ namespace PremiersGestes.EditorTools
             return null;
         }
 
-        // Le point le plus haut de la peau juste au-dessus du point (la victime est couchée sur le dos)
-        private static Vector3 SurLaPeau(List<Vector3> peau, Vector3 point, float marge)
+        // La peau du torse seulement : les sommets surtout attachés aux os du dos et de la poitrine (pas aux bras ni aux épaules)
+        private static List<Vector3> SommetsDuTorse(GameObject victime, params Transform[] osDuTorse)
         {
-            const float rayon = 0.05f;
+            var torse = new List<Vector3>();
+            var os = new HashSet<Transform>();
+            foreach (Transform t in osDuTorse) if (t != null) os.Add(t);
+            foreach (SkinnedMeshRenderer rendu in victime.GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (rendu.sharedMesh == null) continue;
+                BoneWeight[] poids = rendu.sharedMesh.boneWeights;
+                Transform[] squelette = rendu.bones;
+                var sommets = new List<Vector3>(Sommets(rendu));
+                if (poids.Length != sommets.Count) continue;
+                for (int i = 0; i < sommets.Count; i++)
+                {
+                    int principal = poids[i].boneIndex0; // Le poids le plus fort est toujours le premier
+                    if (principal >= 0 && principal < squelette.Length && os.Contains(squelette[principal])) torse.Add(sommets[i]);
+                }
+            }
+            return torse;
+        }
+
+        // Le bord de la poitrine d'un côté, à une hauteur du corps donnée : le sommet le plus loin sur le côté
+        // (dans une bande de 3 cm), mais pas plus bas que « hauteurMin » (on reste visible du dessus)
+        private static bool BordDeLaPoitrine(List<Vector3> torse, Vector3 niveau, Vector3 versPieds, Vector3 cote, float hauteurMin, out Vector3 bord)
+        {
+            bord = niveau;
+            float plusLoin = 0f;
+            bool trouve = false;
+            foreach (Vector3 sommet in torse)
+            {
+                Vector3 ecart = sommet - niveau;
+                if (Mathf.Abs(Vector3.Dot(ecart, versPieds)) > 0.03f || sommet.y < hauteurMin) continue;
+                float lateral = Vector3.Dot(ecart, cote);
+                if (lateral <= plusLoin) continue;
+                plusLoin = lateral;
+                bord = sommet;
+                trouve = true;
+            }
+            return trouve;
+        }
+
+        // Le point le plus haut de la peau juste au-dessus du point (la victime est couchée sur le dos)
+        private static Vector3 SurLaPeau(List<Vector3> peau, Vector3 point, float marge, float rayon = 0.05f)
+        {
             float haut = float.NegativeInfinity;
             foreach (Vector3 sommet in peau)
             {
@@ -2105,7 +2157,8 @@ namespace PremiersGestes.EditorTools
         // --- 12. Le téléphone dans la poche du joueur ---
 
         private const string ConsigneAlerter =
-            "Sors ton téléphone de ta poche de poitrine et appelle le 911. Envoie aussi un passant chercher le DEA.";
+            "Sors ton téléphone de ta poche de poitrine (bouton de prise, ou pince avec le pouce et l'index) et appelle le 911. " +
+            "Envoie aussi un passant chercher le DEA : vise-le et appuie sur la gâchette, ou montre-le du doigt et pince.";
 
         // Le joueur a son téléphone sur lui, comme dans la vraie vie : il le sort de sa poche pour appeler le 911
         private static void InstallerPocheTelephone(Scene scene, StringBuilder rapport)
@@ -2307,6 +2360,194 @@ namespace PremiersGestes.EditorTools
                                (libre ? "." : " — attention : un obstacle est peut-être à cette place, à vérifier sur la photo 20."));
         }
 
+        // --- 20. Le joueur reste au sol en marchant, la victime bouge sous le massage ---
+
+        private const float MarcheMax = 0.1f; // Hauteur maximale d'une marche que le joueur peut monter (en mètres)
+
+        private static void InstallerSolEtVictime(Scene scene, StringBuilder rapport)
+        {
+            rapport.AppendLine().AppendLine("Sol et victime :");
+
+            // Marcher au joystick gauche ne fait plus monter le joueur sur les obstacles (sans gravité, il y restait)
+            var origine = Trouver<Unity.XR.CoreUtils.XROrigin>(scene);
+            if (origine != null)
+            {
+                var sol = Ajouter<GarderAuSol>(origine.gameObject);
+                Undo.RecordObject(sol, "Garder au sol");
+                sol.origine = origine;
+                var marche = new List<UnityEngine.XR.Interaction.Toolkit.Locomotion.LocomotionProvider>();
+                foreach (var p in origine.GetComponentsInChildren<UnityEngine.XR.Interaction.Toolkit.Locomotion.LocomotionProvider>(true))
+                {
+                    string nom = p.GetType().Name;
+                    if (nom == "DynamicMoveProvider" || nom == "ContinuousMoveProvider") marche.Add(p);
+                }
+                sol.marche = marche.ToArray();
+                EditorUtility.SetDirty(sol);
+
+                var corps = origine.GetComponent<CharacterController>();
+                if (corps != null && corps.stepOffset > MarcheMax)
+                {
+                    Undo.RecordObject(corps, "Petites marches seulement");
+                    corps.stepOffset = MarcheMax;
+                    PrefabUtility.RecordPrefabInstancePropertyModifications(corps);
+                }
+                rapport.AppendLine($"- Marche : les pieds restent au sol ({marche.Count} déplacement(s) suivi(s)), marches de {MarcheMax * 100f:0} cm au plus (avant : 50 cm, on montait sur la victime et on s'envolait).");
+            }
+
+            // La victime bouge sous les compressions (poitrine, tête, bras)
+            GameObject victime = TrouverParNom(scene, "Victime");
+            if (victime == null)
+            {
+                rapport.AppendLine("- Victime introuvable : pas de mouvement pendant le massage.");
+                return;
+            }
+            GameObject systemes = TrouverParNom(scene, "SystemesJeu");
+            if (systemes == null) systemes = CreerObjet("SystemesJeu", null, Vector3.zero);
+            Transform existant = systemes.transform.Find("VictimeRCR");
+            GameObject objet = existant != null ? existant.gameObject : CreerObjet("VictimeRCR", systemes.transform, Vector3.zero);
+            var reaction = Ajouter<VictimeRCR>(objet);
+            Undo.RecordObject(reaction, "La victime bouge sous le massage");
+            reaction.hanches = Os(victime, HumanBodyBones.Hips, "Hips");
+            reaction.basDuDos = Os(victime, HumanBodyBones.Spine, "Spine");
+            reaction.poitrine = Os(victime, HumanBodyBones.Chest, "Spine1");
+            reaction.hautPoitrine = Os(victime, HumanBodyBones.UpperChest, "Spine2");
+            reaction.tete = Os(victime, HumanBodyBones.Head, "Head");
+            reaction.brasGauche = Os(victime, HumanBodyBones.LeftUpperArm, "LeftArm");
+            reaction.brasDroit = Os(victime, HumanBodyBones.RightUpperArm, "RightArm");
+            reaction.compteur = Trouver<CompteurCompressions>(scene);
+            reaction.mainsCroisees = Trouver<MainsRCR>(scene);
+            reaction.ambulancier = Trouver<Ambulancier>(scene);
+            EditorUtility.SetDirty(reaction);
+            bool complet = reaction.poitrine != null && reaction.tete != null && reaction.compteur != null;
+            rapport.AppendLine(complet
+                ? "- Victime : sa poitrine s'enfonce sous les mains, sa tête et ses bras bougent à chaque compression (aussi sous les mains de l'ambulancier)."
+                : "- Victime : os ou compteur introuvable, le mouvement pendant le massage sera incomplet.");
+        }
+
+        // --- 19. Montre connectée au poignet gauche, gestes avec les vraies mains, électrodes bien visibles ---
+
+        private const string ConsigneDEA =
+            "Prends une électrode orange sur le DEA (bouton de prise sur le côté de la manette, ou pince avec le pouce et l'index) " +
+            "et pose-la sur un rond vert de la poitrine. Pose la 2e, attends l'analyse, puis touche le bouton rouge.";
+
+        private static void InstallerMontreEtMains(Scene scene, StringBuilder rapport)
+        {
+            rapport.AppendLine().AppendLine("Montre et vraies mains :");
+            GameObject systemes = TrouverParNom(scene, "SystemesJeu");
+            if (systemes == null) systemes = CreerObjet("SystemesJeu", null, Vector3.zero);
+            var origine = Trouver<Unity.XR.CoreUtils.XROrigin>(scene);
+            Transform tete = origine != null && origine.Camera != null ? origine.Camera.transform : null;
+            CompteurCompressions compteur = Trouver<CompteurCompressions>(scene);
+
+            // Les vraies mains : pincer (pouce + index), toucher, montrer du doigt
+            var mains = Ajouter<MainsJoueur>(systemes);
+            Undo.RecordObject(mains, "Vraies mains");
+            mains.mains = compteur != null && compteur.mainsSuivies != null ? compteur.mainsSuivies : new XRHandTrackingEvents[2];
+            EditorUtility.SetDirty(mains);
+
+            var gestes = Ajouter<InteractionsMains>(systemes);
+            Undo.RecordObject(gestes, "Gestes des vraies mains");
+            gestes.mains = mains;
+            gestes.compteur = compteur;
+            gestes.dea = Trouver<DeaController>(scene);
+            gestes.telephone = Trouver<TelephonePoche>(scene);
+            gestes.tete = tete;
+            gestes.epaule = null;
+            foreach (ValiderEtapeInteraction v in TrouverTous<ValiderEtapeInteraction>(scene))
+                if (v.etape == ScenarioStepId.CheckVictim) gestes.epaule = v;
+            EditorUtility.SetDirty(gestes);
+            bool toutRelie = gestes.epaule != null && gestes.dea != null && gestes.telephone != null;
+            rapport.AppendLine("- Vraies mains : toucher l'épaule, pincer le téléphone et les électrodes, montrer le passant du doigt, toucher le bouton rouge"
+                               + (toutRelie ? "." : " (attention : un geste n'a pas trouvé son objet)."));
+
+            // La montre connectée : petit cadran + grand écran à pages quand on la regarde
+            Transform existant = systemes.transform.Find("Montre");
+            GameObject objet = existant != null ? existant.gameObject : CreerObjet("Montre", systemes.transform, Vector3.zero);
+            var montre = Ajouter<MontreConnectee>(objet);
+            Undo.RecordObject(montre, "Montre connectée");
+            montre.manetteGauche = TrouverParNom(scene, "Left Controller")?.transform;
+            montre.manetteDroite = TrouverParNom(scene, "Right Controller")?.transform;
+            montre.mains = mains;
+            montre.tete = tete;
+            montre.ancienMenu = MenuPoignet(scene);
+            montre.consignes = Trouver<PanneauConsignesController>(scene);
+            montre.placer = Trouver<PlacerJoueur>(scene);
+            montre.materiauBoitier = MateriauMontre("MontreBoitier", new Color(0.13f, 0.14f, 0.16f), 0.75f);
+            montre.materiauBracelet = MateriauMontre("MontreBracelet", new Color(0.07f, 0.08f, 0.09f), 0.25f);
+            EditorUtility.SetDirty(montre);
+            rapport.AppendLine("- Montre connectée au poignet gauche (manette gauche ou vraie main) : pages À FAIRE, ÉTAPES et MENU ; elle remplace l'ancien menu au poignet"
+                               + (montre.manetteGauche == null ? " (attention : Left Controller introuvable)." : "."));
+
+            // Bouton « Près de la victime » de la montre
+            var placer = Trouver<PlacerJoueur>(scene);
+            GameObject ancre = TrouverParNom(scene, "PresDeLaVictime");
+            if (placer != null)
+            {
+                Undo.RecordObject(placer, "Près de la victime");
+                placer.pointVictime = ancre != null ? ancre.transform : null;
+                placer.poitrine = compteur != null ? compteur.pointCompression : null;
+                EditorUtility.SetDirty(placer);
+            }
+
+            // Le disque bleu de téléportation disparaît quand on est dessus (il cachait la vue vers la victime)
+            if (ancre != null)
+            {
+                Ajouter<CacherSousLeJoueur>(ancre);
+                rapport.AppendLine("- Disque « Près de la victime » : caché quand le joueur est dessus.");
+            }
+
+            // Électrodes orange, bien visibles sur le dessus du DEA
+            Material orange = MateriauRepere("Orange", new Color(1f, 0.55f, 0.1f));
+            int electrodes = 0;
+            foreach (string nom in new[] { "Electrode_1", "Electrode_2" })
+            {
+                GameObject electrode = TrouverParNom(scene, nom);
+                if (electrode == null) continue;
+                Transform t = electrode.transform;
+                float cote = nom.EndsWith("1") ? -0.055f : 0.055f;
+                Undo.RecordObject(t, "Électrode visible");
+                t.localPosition = new Vector3(cote, 0.006f, -0.01f);
+                t.localScale = new Vector3(0.09f, 0.008f, 0.12f);
+                var rendu = electrode.GetComponent<Renderer>();
+                if (rendu != null)
+                {
+                    Undo.RecordObject(rendu, "Électrode orange");
+                    rendu.sharedMaterial = orange;
+                }
+                electrodes++;
+            }
+            rapport.AppendLine($"- DEA : {electrodes} électrode(s) orange sur le dessus ; en mode Guidé, elles grossissent doucement pour montrer quoi prendre.");
+
+            // Consigne du DEA : comment prendre et poser les électrodes
+            var panneau = Trouver<PanneauConsignesController>(scene);
+            int aed = (int)ScenarioStepId.Aed;
+            if (panneau != null && panneau.consignesParEtape != null && panneau.consignesParEtape.Length > aed
+                && panneau.consignesParEtape[aed] != ConsigneDEA)
+            {
+                Undo.RecordObject(panneau, "Consigne du DEA");
+                panneau.consignesParEtape[aed] = ConsigneDEA;
+                EditorUtility.SetDirty(panneau);
+                rapport.AppendLine("- Consigne du DEA : prendre une électrode orange, la poser sur un rond vert, puis le bouton rouge.");
+            }
+        }
+
+        private static Material MateriauMontre(string nom, Color couleur, float brillance)
+        {
+            const string dossier = "Assets/_Project/Materials/Montre";
+            string chemin = dossier + "/" + nom + ".mat";
+            var materiau = AssetDatabase.LoadAssetAtPath<Material>(chemin);
+            if (materiau != null) return materiau;
+            if (!AssetDatabase.IsValidFolder(dossier)) AssetDatabase.CreateFolder("Assets/_Project/Materials", "Montre");
+            Shader shader = Shader.Find("Universal Render Pipeline/Lit");
+            if (shader == null) shader = Shader.Find("Standard");
+            materiau = new Material(shader) { name = nom };
+            if (materiau.HasProperty("_BaseColor")) materiau.SetColor("_BaseColor", couleur);
+            materiau.color = couleur;
+            if (materiau.HasProperty("_Smoothness")) materiau.SetFloat("_Smoothness", brillance);
+            AssetDatabase.CreateAsset(materiau, chemin);
+            return materiau;
+        }
+
         // --- 18. Option pour s'amuser : gifler la victime ---
 
         private static void InstallerGifle(Scene scene, StringBuilder rapport)
@@ -2402,7 +2643,8 @@ namespace PremiersGestes.EditorTools
         private const string ConsigneSecuriser =
             "Un piéton vient d'être renversé devant le parc. Avant d'approcher, vérifie que la zone est sûre : regarde la voiture et la circulation des deux côtés.";
         private const string ConsigneVerifier =
-            "Approche-toi sans déplacer la victime. Tape sur ses épaules et parle-lui fort : réagit-elle ? Respire-t-elle normalement ?";
+            "Approche-toi sans déplacer la victime (disque bleu). Tape sur ses épaules (rond bleu) avec ta main ou ta manette " +
+            "et parle-lui fort : réagit-elle ? Respire-t-elle normalement ?";
 
         // La rue : devant le portail du parc qui fait face au joueur au départ
         private struct Rue

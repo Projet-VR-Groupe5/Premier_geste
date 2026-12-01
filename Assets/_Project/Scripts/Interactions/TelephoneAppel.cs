@@ -86,7 +86,25 @@ namespace PremiersGestes.Interactions
             if (GuideVocal.Instance != null) GuideVocal.Instance.Arreter(); // Une seule voix à la fois
             enAppel = true;
 
-            // Durée des voix enregistrées, pour caler les sous-titres dessus
+            // Une voix par sous-titre (Repartiteur_01, _02…) : chaque phrase s'affiche pendant qu'elle est dite
+            int nombreVoix = 0;
+            if (repliques != null)
+                foreach (AudioClip replique in repliques)
+                    if (replique != null) nombreVoix++;
+            if (sousTitres != null && textesRepliques != null && nombreVoix > 0 && nombreVoix == textesRepliques.Length && nombreVoix == repliques.Length)
+            {
+                for (int i = 0; i < repliques.Length; i++)
+                {
+                    sousTitres.Dire(textesRepliques[i]);
+                    hautParleur.clip = repliques[i];
+                    hautParleur.Play();
+                    yield return new WaitForSeconds(Mathf.Max(repliques[i].length + pauseEntreRepliques, 1.5f));
+                }
+                Finir();
+                yield break;
+            }
+
+            // Sinon : une seule voix pour tout l'appel, les sous-titres se partagent sa durée
             float dureeVoix = 0f;
             if (repliques != null)
                 foreach (AudioClip replique in repliques)
@@ -117,6 +135,12 @@ namespace PremiersGestes.Interactions
             // On attend la fin des sous-titres (ou 1 s s'il n'y a ni voix ni texte)
             float reste = Mathf.Max(dureeSousTitres - dureeVoix, aParle ? 0f : 1f);
             if (reste > 0f) yield return new WaitForSeconds(reste);
+            Finir();
+        }
+
+        // Fin de l'appel : les sous-titres disparaissent et l'étape Alerter est terminée
+        private void Finir()
+        {
             enAppel = false;
             if (sousTitres != null) sousTitres.Masquer();
 

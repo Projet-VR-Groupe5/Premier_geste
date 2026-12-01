@@ -59,11 +59,15 @@ namespace PremiersGestes.Characters
         /// <summary>Vrai quand l'accident a eu lieu (victime au sol, voiture arrêtée).</summary>
         public bool Termine { get; private set; }
 
+        /// <summary>Le moteur tourne encore (il s'éteint quand la conductrice sort : plus de bruit de fond pendant l'exercice).</summary>
+        public bool MoteurAllume => sonVoiture != null && sonVoiture.isPlaying;
+
         private Pose couchee;
         private float volumeMoteur = 1f;
         private Pose[] departsBadauds = new Pose[0];
         private Coroutine scene;
         private Coroutine clignotant;
+        private Coroutine coupureMoteur;
 
         private void Awake()
         {
@@ -109,10 +113,13 @@ namespace PremiersGestes.Characters
             scene = null;
             Termine = false;
             ArreterClignotant();
+            if (coupureMoteur != null) StopCoroutine(coupureMoteur);
+            coupureMoteur = null;
             if (sonVoiture != null)
             {
                 sonVoiture.Stop();
                 sonVoiture.volume = volumeMoteur;
+                sonVoiture.pitch = 1f;
             }
 
             if (victime != null && departVictime != null)
@@ -197,8 +204,32 @@ namespace PremiersGestes.Characters
 
             yield return new WaitForSeconds(1.2f);
             Temoins();
+            CouperMoteur(); // La conductrice coupe le moteur en sortant
             Termine = true;
             scene = null;
+        }
+
+        // Le moteur s'éteint doucement (le son baisse et ralentit) : sinon il ronronnerait pendant tout l'exercice
+        private void CouperMoteur()
+        {
+            if (sonVoiture == null || !sonVoiture.isPlaying || coupureMoteur != null) return;
+            coupureMoteur = StartCoroutine(Eteindre(sonVoiture, 1.2f));
+        }
+
+        private IEnumerator Eteindre(AudioSource source, float duree)
+        {
+            float volume = source.volume, regime = source.pitch;
+            for (float t = 0f; t < duree; t += Time.deltaTime)
+            {
+                float k = t / duree;
+                source.volume = Mathf.Lerp(volume, 0f, k);
+                source.pitch = Mathf.Lerp(regime, 0.4f, k);
+                yield return null;
+            }
+            source.Stop();
+            source.volume = volumeMoteur;
+            source.pitch = 1f;
+            coupureMoteur = null;
         }
 
         // Bascule en arrière autour des pieds, de plus en plus vite (comme une chute), jusqu'à la pose couchée
@@ -228,6 +259,7 @@ namespace PremiersGestes.Characters
             if (voiture != null && arretVoiture != null) voiture.SetPositionAndRotation(arretVoiture.position, arretVoiture.rotation);
             if (clignotant == null) clignotant = StartCoroutine(Clignoter());
             Temoins();
+            CouperMoteur(); // Accident interrompu en route : le moteur ne doit pas tourner en boucle
             for (int i = 0; i < badauds.Length; i++)
             {
                 if (badauds[i] == null || i >= placesBadauds.Length || placesBadauds[i] == null) continue;

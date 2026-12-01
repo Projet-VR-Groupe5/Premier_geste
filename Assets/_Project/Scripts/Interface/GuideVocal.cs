@@ -1,3 +1,4 @@
+using System.Collections;
 using PremiersGestes.Scenario;
 using UnityEngine;
 
@@ -24,6 +25,10 @@ namespace PremiersGestes.Interface
         public float delaiAvantVoix = 0.4f;
 
         private AudioSource source;
+        private Coroutine voix;
+
+        /// <summary>La voix de l'instructeur parle en ce moment (ou va parler, après la petite pause).</summary>
+        public bool Parle => voix != null || (source != null && source.isPlaying);
 
         private void Awake()
         {
@@ -45,6 +50,10 @@ namespace PremiersGestes.Interface
         {
             if (ScenarioManager.Instance != null)
                 ScenarioManager.Instance.StepChanged += OnStepChanged;
+            // Les voix sont chargées dès le départ : sur le casque, une voix pas encore chargée pouvait rester muette
+            if (voixParEtape != null)
+                foreach (AudioClip clip in voixParEtape)
+                    if (clip != null && clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
         }
 
         private void OnDisable()
@@ -73,13 +82,15 @@ namespace PremiersGestes.Interface
         /// <summary>Coupe la voix (par exemple quand le répartiteur du 911 parle).</summary>
         public void Arreter()
         {
+            if (voix != null) StopCoroutine(voix);
+            voix = null;
             if (source != null) source.Stop();
         }
 
         private void JouerEtape(ScenarioStepId step)
         {
             if (source == null) return;
-            source.Stop(); // La nouvelle consigne coupe toujours l'ancienne
+            Arreter(); // La nouvelle consigne coupe toujours l'ancienne
 
             // Mode Examen : pas de consignes vocales pendant les gestes, seulement à l'accueil et à la fin
             if (ModeJeu.EstExamen && NomsEtapes.EstEtapeDeSecours(step)) return;
@@ -90,9 +101,24 @@ namespace PremiersGestes.Interface
                 Debug.Log($"[Guide vocal] Pas encore d'enregistrement pour l'étape {step}.");
                 return;
             }
+            if (isActiveAndEnabled) voix = StartCoroutine(Jouer(voixParEtape[index], step));
+        }
 
-            source.clip = voixParEtape[index];
-            source.PlayDelayed(delaiAvantVoix);
+        // Comme le téléphone (qui marche sur le casque) : la voix est chargée, puis lancée avec Play()
+        // (avant : PlayDelayed, qui pouvait rester muet sur le casque avec une voix pas encore chargée)
+        private IEnumerator Jouer(AudioClip clip, ScenarioStepId step)
+        {
+            if (clip.loadState != AudioDataLoadState.Loaded) clip.LoadAudioData();
+            float limite = Time.unscaledTime + 3f;
+            while (clip.loadState == AudioDataLoadState.Loading && Time.unscaledTime < limite) yield return null;
+
+            // Au lancement de l'appli, le casque affiche encore son écran de chargement : l'accueil attend un peu
+            yield return new WaitForSecondsRealtime(Mathf.Max(delaiAvantVoix, 2.5f - Time.realtimeSinceStartup));
+
+            source.clip = clip;
+            source.Play();
+            Debug.Log($"[Guide vocal] Étape {step} : « {clip.name} » ({clip.length:0.0} s, chargement : {clip.loadState}, joue : {source.isPlaying}).");
+            voix = null;
         }
     }
 }
