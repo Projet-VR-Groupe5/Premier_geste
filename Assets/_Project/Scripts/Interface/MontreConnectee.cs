@@ -92,7 +92,7 @@ namespace PremiersGestes.Interface
         private TMP_Text cadran, titre, contenu, points;
         private RectTransform zoneMenu;
         private readonly List<Button> boutonsMenu = new List<Button>();
-        private Button boutonCommencer, boutonExamen, boutonRepeter, boutonRecommencer, boutonVictime, boutonGifles, boutonAccueil;
+        private Button boutonCommencer, boutonExamen, boutonRepeter, boutonRecommencer, boutonVictime, boutonGifles, boutonDeplacement, boutonAccueil;
         private Button flecheGauche, flecheDroite;
         private AudioSource son;
         private HapticImpulsePlayer vibreur;
@@ -173,6 +173,7 @@ namespace PremiersGestes.Interface
                 if (nom == "SnapTurnProvider" || nom == "ContinuousTurnProvider") rotations.Add(b);
             }
 
+            ConfortDeplacement.Appliquer(); // Fluide par défaut
             Ouvrir(false);
             MettreAJourTextes();
         }
@@ -737,10 +738,13 @@ namespace PremiersGestes.Interface
             Montrer(boutonRecommencer, !accueil && !fin);
             Montrer(boutonVictime, etape >= ScenarioStepId.CheckVictim && etape <= ScenarioStepId.Aed && placer != null && placer.pointVictime != null);
             Montrer(boutonGifles, accueil || !examen);
+            Montrer(boutonDeplacement, true);
             Montrer(boutonAccueil, !accueil);
 
             Etiquette(boutonGifles, GifleVisage.Activee ? "GIFLES : OUI" : "GIFLES : NON",
                       GifleVisage.Activee ? new Color(0.9f, 0.45f, 0.15f) : new Color(0.35f, 0.38f, 0.44f));
+            Etiquette(boutonDeplacement, ConfortDeplacement.Fluide ? "DÉPLACEMENT : FLUIDE" : "DÉPLACEMENT : SACCADÉ",
+                      ConfortDeplacement.Fluide ? new Color(0.2f, 0.55f, 0.45f) : new Color(0.35f, 0.38f, 0.44f));
             bool confirmer = Time.time - confirmationAccueil < 3f;
             Etiquette(boutonAccueil, confirmer ? "SÛR ? TOUCHE ENCORE" : "ACCUEIL", confirmer ? new Color(0.85f, 0.25f, 0.25f) : new Color(0.3f, 0.36f, 0.5f));
 
@@ -802,6 +806,13 @@ namespace PremiersGestes.Interface
         {
             if (ancienMenu != null) ancienMenu.BasculerGifles();
             else GifleVisage.Activee = !GifleVisage.Activee;
+            MettreAJourTextes();
+        }
+
+        /// <summary>Déplacements et rotation de la vue : fluides (marche, rotation continue) ou saccadés (téléportation, crans).</summary>
+        public void BasculerDeplacement()
+        {
+            ConfortDeplacement.Fluide = !ConfortDeplacement.Fluide;
             MettreAJourTextes();
         }
 
@@ -882,6 +893,7 @@ namespace PremiersGestes.Interface
             boutonRecommencer = BoutonMenu("BoutonRecommencer", "RECOMMENCER L'ÉTAPE", bleu, RecommencerEtape);
             boutonVictime = BoutonMenu("BoutonPresDeLaVictime", "PRÈS DE LA VICTIME", new Color(0.15f, 0.55f, 0.6f), PresDeLaVictime);
             boutonGifles = BoutonMenu("BoutonGifles", "GIFLES : NON", new Color(0.35f, 0.38f, 0.44f), BasculerGifles);
+            boutonDeplacement = BoutonMenu("BoutonDeplacement", "DÉPLACEMENT : FLUIDE", new Color(0.2f, 0.55f, 0.45f), BasculerDeplacement);
             boutonAccueil = BoutonMenu("BoutonAccueil", "ACCUEIL", new Color(0.3f, 0.36f, 0.5f), Accueil);
 
             son = toile.gameObject.AddComponent<AudioSource>();

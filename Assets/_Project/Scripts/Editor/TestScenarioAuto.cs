@@ -218,6 +218,8 @@ namespace PremiersGestes.EditorTools
                 var gestionnaires = Comportements("ControllerInputActionManager");
                 return gestionnaires.Length == 2 && Array.TrueForAll(gestionnaires, c => Booleen(c, "m_SmoothMotionEnabled") == c.gameObject.name.Contains("Left"));
             });
+            Ajouter("Déplacements : rotation fluide au joystick droit (pas de crans)", null, () =>
+                Array.TrueForAll(Comportements("ControllerInputActionManager"), c => Booleen(c, "m_SmoothTurnEnabled")));
             Ajouter("Déplacements : vitesse de marche", null, () => Array.TrueForAll(Comportements("DynamicMoveProvider"), c => new SerializedObject(c).FindProperty("m_MoveSpeed").floatValue <= 1.6f));
             Ajouter("Déplacements : le joueur ne monte que des marches de 10 cm au plus", null, () =>
             {
@@ -331,6 +333,20 @@ namespace PremiersGestes.EditorTools
                 return m.Page == MontreConnectee.PageMenu && commencer != null && commencer.gameObject.activeInHierarchy && examen != null && examen.gameObject.activeInHierarchy;
             });
             Ajouter("Photo en jeu : le menu de la montre (Logs/Controle/21_montre_menu.png)", null, () => PhotoDeLaMontre("21_montre_menu"));
+            bool Deplacement(bool fluide)
+            {
+                var gestionnaires = Comportements("ControllerInputActionManager");
+                Transform bouton = BoutonDeLaMontre("BoutonDeplacement");
+                TMP_Text etiquette = bouton != null ? bouton.GetComponentInChildren<TMP_Text>(true) : null;
+                precision = etiquette != null ? $"bouton : « {etiquette.text} »" : "bouton DÉPLACEMENT introuvable";
+                return gestionnaires.Length == 2 && etiquette != null && bouton.gameObject.activeInHierarchy
+                       && etiquette.text.Contains(fluide ? "FLUIDE" : "SACCADÉ")
+                       && Array.TrueForAll(gestionnaires, c => Booleen(c, "m_SmoothTurnEnabled") == fluide
+                                                               && Booleen(c, "m_SmoothMotionEnabled") == (fluide && c.gameObject.name.Contains("Left")));
+            }
+            Ajouter("Montre : le menu propose DÉPLACEMENT : FLUIDE (par défaut)", null, () => Deplacement(true));
+            Ajouter("Montre : DÉPLACEMENT → SACCADÉ (téléportation et rotation par crans)", () => Composant<MontreConnectee>().BasculerDeplacement(), () => Deplacement(false));
+            Ajouter("Montre : DÉPLACEMENT → FLUIDE de nouveau (marche et rotation continue)", () => Composant<MontreConnectee>().BasculerDeplacement(), () => Deplacement(true));
             Ajouter("Montre : l'écran reste immobile quand le poignet bouge un peu (on peut viser ses boutons)", () =>
             {
                 positionEcran = Composant<MontreConnectee>().Ecran.position;

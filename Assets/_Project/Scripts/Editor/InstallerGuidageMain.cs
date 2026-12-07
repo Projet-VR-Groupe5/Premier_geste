@@ -185,11 +185,12 @@ namespace PremiersGestes.EditorTools
 
         // --- 3. Déplacements et confort ---
         // Joystick gauche : marcher (avancer, reculer, pas de côté), à vitesse de marche.
-        // Joystick droit : téléportation (pousser vers l'avant) et rotation par crans de 45°.
+        // Joystick droit : téléportation (pousser vers l'avant) et rotation fluide (gauche/droite, 90°/s) : pas d'à-coups.
         // Pas de saut (le bouton A faisait monter le joueur de plus d'un mètre) et pas de gravité :
         // le parc n'a pas de sol solide partout, on reste donc à la hauteur du sol en marchant.
 
         private const float VitesseMarche = 1.4f;
+        private const float VitesseRotation = 90f; // Degrés par seconde
 
         private static void AppliquerConfort(Scene scene, StringBuilder rapport)
         {
@@ -202,7 +203,10 @@ namespace PremiersGestes.EditorTools
                     case "ControllerInputActionManager":
                         bool gauche = composant.gameObject.name.Contains("Left");
                         changements += Regler(composant, "m_SmoothMotionEnabled", gauche); // Gauche = marcher, droite = téléportation
-                        changements += Regler(composant, "m_SmoothTurnEnabled", false);   // Rotation par crans
+                        changements += Regler(composant, "m_SmoothTurnEnabled", true);    // Rotation fluide (pas de crans)
+                        break;
+                    case "ContinuousTurnProvider":
+                        changements += ReglerNombre(composant, "m_TurnSpeed", VitesseRotation);
                         break;
                     case "DynamicMoveProvider":
                     case "ContinuousMoveProvider":
@@ -224,7 +228,7 @@ namespace PremiersGestes.EditorTools
                 }
             }
             rapport.AppendLine(changements > 0
-                ? $"- Déplacements : joystick gauche = marcher ({VitesseMarche} m/s), joystick droit = téléportation et rotation par crans, pas de saut ni de gravité ({changements} réglage(s) modifié(s))."
+                ? $"- Déplacements : joystick gauche = marcher ({VitesseMarche} m/s), joystick droit = téléportation et rotation fluide ({VitesseRotation}°/s), pas de saut ni de gravité ({changements} réglage(s) modifié(s))."
                 : "- Déplacements : déjà réglés (marche au joystick gauche, téléportation au droit, pas de saut).");
         }
 
