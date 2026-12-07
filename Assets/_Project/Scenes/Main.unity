@@ -2334,7 +2334,7 @@ Transform:
   m_GameObject: {fileID: 349329846}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0.7955325, z: -0, w: 0.60591096}
-  m_LocalPosition: {x: -5.918475, y: -0.5248345, z: 24.819715}
+  m_LocalPosition: {x: -4.694, y: -0.476, z: 26.527}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children: []
@@ -5309,6 +5309,8 @@ MonoBehaviour:
   delaiOuverture: 0.2
   delaiFermeture: 0.8
   forcerOuverture: 0
+  graceSuiviMain: 0.7
+  lissage: 0.06
 --- !u!1 &657385375
 GameObject:
   m_ObjectHideFlags: 0
@@ -7827,24 +7829,24 @@ PrefabInstance:
       value: 0
       objectReference: {fileID: 0}
     - target: {fileID: 4778211696441940833, guid: f6336ac4ac8b4d34bc5072418cdc62a0, type: 3}
-      propertyPath: m_SmoothMotionEnabled
+      propertyPath: m_SmoothTurnEnabled
       value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 4778211696441940833, guid: f6336ac4ac8b4d34bc5072418cdc62a0, type: 3}
-      propertyPath: m_SmoothTurnEnabled
+      propertyPath: m_SmoothMotionEnabled
       value: 1
       objectReference: {fileID: 0}
     - target: {fileID: 5663893676086941514, guid: f6336ac4ac8b4d34bc5072418cdc62a0, type: 3}
       propertyPath: m_SmoothTurnEnabled
       value: 1
       objectReference: {fileID: 0}
-    - target: {fileID: 6480925242510836759, guid: f6336ac4ac8b4d34bc5072418cdc62a0, type: 3}
-      propertyPath: m_TurnSpeed
-      value: 90
-      objectReference: {fileID: 0}
     - target: {fileID: 6232745470614056090, guid: f6336ac4ac8b4d34bc5072418cdc62a0, type: 3}
       propertyPath: m_StepOffset
       value: 0.1
+      objectReference: {fileID: 0}
+    - target: {fileID: 6480925242510836759, guid: f6336ac4ac8b4d34bc5072418cdc62a0, type: 3}
+      propertyPath: m_TurnSpeed
+      value: 90
       objectReference: {fileID: 0}
     - target: {fileID: 7054646180837666701, guid: f6336ac4ac8b4d34bc5072418cdc62a0, type: 3}
       propertyPath: m_Enabled
@@ -10491,15 +10493,15 @@ PrefabInstance:
       objectReference: {fileID: 0}
     - target: {fileID: 4523593933800348182, guid: d226c8ec2aee1f14aaf8bf0523d6eda4, type: 3}
       propertyPath: m_LocalPosition.x
-      value: -5.918475
+      value: -4.694
       objectReference: {fileID: 0}
     - target: {fileID: 4523593933800348182, guid: d226c8ec2aee1f14aaf8bf0523d6eda4, type: 3}
       propertyPath: m_LocalPosition.y
-      value: -0.5248345
+      value: -0.476
       objectReference: {fileID: 0}
     - target: {fileID: 4523593933800348182, guid: d226c8ec2aee1f14aaf8bf0523d6eda4, type: 3}
       propertyPath: m_LocalPosition.z
-      value: 24.819715
+      value: 26.527
       objectReference: {fileID: 0}
     - target: {fileID: 4523593933800348182, guid: d226c8ec2aee1f14aaf8bf0523d6eda4, type: 3}
       propertyPath: m_LocalRotation.w
@@ -15535,6 +15537,8 @@ MonoBehaviour:
   retourner: 0
   rotationTeteLibre: 40
   recentrage: 0.5
+  lissagePoche: 0.1
+  lissageMain: 0.05
 --- !u!1 &2037215332
 GameObject:
   m_ObjectHideFlags: 0
