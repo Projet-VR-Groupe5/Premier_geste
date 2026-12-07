@@ -7,8 +7,8 @@ using UnityEngine.XR.Interaction.Toolkit.Interactables;
 namespace PremiersGestes.Interactions
 {
     /// <summary>
-    /// Le téléphone du joueur est dans sa poche de poitrine (à droite, juste sous le menton) et le suit partout :
-    /// quand il marche, se téléporte, tourne ou s'agenouille. Il est tourné vers ses yeux : on le voit en baissant le regard.
+    /// Le téléphone du joueur flotte devant sa poitrine (un peu à droite, sous le regard) et le suit partout :
+    /// quand il marche, se téléporte, tourne ou s'agenouille. Il est tourné vers ses yeux et reste dans le champ de vision.
     /// Pour appeler le 911, on le sort de sa poche avec le bouton de prise (grip) : TelephoneAppel lance l'appel.
     /// Dans la main, on le tient comme un vrai téléphone, l'écran tourné vers soi. Lâché, il retourne dans la poche.
     /// Le corps ne tourne pas à chaque coup d'œil : la poche ne bouge pas quand on baisse la tête pour la regarder.
@@ -26,11 +26,11 @@ namespace PremiersGestes.Interactions
         [Tooltip("1 = poche droite, -1 = poche gauche.")]
         public float cote = 1f;
         [Tooltip("Écart sur le côté depuis le milieu du corps (en mètres).")]
-        public float ecartCote = 0.12f;
+        public float ecartCote = 0.1f;
         [Tooltip("Décalage vers l'avant, depuis les yeux (en mètres) : devant la poitrine.")]
-        public float versAvant = 0.14f;
-        [Tooltip("Distance sous les yeux (en mètres) : 0,32 = poche de poitrine, debout comme à genoux.")]
-        public float sousLesYeux = 0.32f;
+        public float versAvant = 0.42f;
+        [Tooltip("Distance sous les yeux (en mètres). Avec 0,42 vers l'avant, 0,26 place le téléphone ~32° sous le regard, à ~50 cm des yeux : visible sans baisser la tête et à portée de bras, sans toucher le corps ni la manette au repos.")]
+        public float sousLesYeux = 0.26f;
         [Tooltip("Coché : on retourne le téléphone (si on voit son dos au lieu de son écran).")]
         public bool retourner;
 

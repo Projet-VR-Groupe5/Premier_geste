@@ -2178,9 +2178,9 @@ namespace PremiersGestes.EditorTools
             // Ancienne poche de pantalon (trop loin des yeux) → poche de poitrine. Des réglages faits à la main sont gardés.
             if (Mathf.Approximately(poche.ecartCote, 0.2f) && Mathf.Approximately(poche.versAvant, 0.05f))
             {
-                poche.ecartCote = 0.12f;
-                poche.versAvant = 0.14f;
-                poche.sousLesYeux = 0.32f;
+                poche.ecartCote = 0.1f;
+                poche.versAvant = 0.42f;
+                poche.sousLesYeux = 0.26f;
             }
             EditorUtility.SetDirty(poche);
 

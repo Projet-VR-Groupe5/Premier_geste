@@ -1000,7 +1000,7 @@ namespace PremiersGestes.EditorTools
             return t != null ? t.GetComponent<UnityEngine.XR.Interaction.Toolkit.Interactors.NearFarInteractor>() : null;
         }
 
-        // Le téléphone est rangé dans la poche de poitrine : à droite, entre 15 et 50 cm sous les yeux, à portée de vue
+        // Le téléphone est rangé devant le joueur : à droite, entre 15 et 50 cm sous les yeux, à portée de vue et de bras
         private static bool TelephoneEnPoche()
         {
             var poche = Composant<TelephonePoche>();
@@ -1008,7 +1008,7 @@ namespace PremiersGestes.EditorTools
             if (poche == null || cam == null || !poche.DansLaPoche) return false;
             float sousLesYeux = cam.transform.position.y - poche.Centre.y;
             Vector3 ecart = Plat(poche.Centre - cam.transform.position);
-            return ecart.magnitude < 0.35f && Vector3.Dot(ecart, Plat(cam.transform.right)) > 0.03f
+            return ecart.magnitude < 0.6f && Vector3.Dot(ecart, Plat(cam.transform.right)) > 0.03f
                    && sousLesYeux > 0.15f && sousLesYeux < 0.5f;
         }
 

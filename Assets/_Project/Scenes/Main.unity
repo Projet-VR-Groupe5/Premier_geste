@@ -15517,9 +15517,9 @@ MonoBehaviour:
   tete: {fileID: 1022782133}
   origine: {fileID: 1022782134}
   cote: 1
-  ecartCote: 0.12
-  versAvant: 0.14
-  sousLesYeux: 0.32
+  ecartCote: 0.1
+  versAvant: 0.42
+  sousLesYeux: 0.26
   retourner: 0
   rotationTeteLibre: 40
   recentrage: 0.5
