@@ -92,7 +92,7 @@ namespace PremiersGestes.Interface
         private TMP_Text cadran, titre, contenu, points;
         private RectTransform zoneMenu;
         private readonly List<Button> boutonsMenu = new List<Button>();
-        private Button boutonCommencer, boutonExamen, boutonRepeter, boutonRecommencer, boutonVictime, boutonGifles, boutonAccueil;
+        private Button boutonCommencer, boutonExamen, boutonRepeter, boutonRecommencer, boutonVictime, boutonGifles, boutonDebug, boutonAccueil;
         private Button flecheGauche, flecheDroite;
         private AudioSource son;
         private HapticImpulsePlayer vibreur;
@@ -737,10 +737,13 @@ namespace PremiersGestes.Interface
             Montrer(boutonRecommencer, !accueil && !fin);
             Montrer(boutonVictime, etape >= ScenarioStepId.CheckVictim && etape <= ScenarioStepId.Aed && placer != null && placer.pointVictime != null);
             Montrer(boutonGifles, accueil || !examen);
+            Montrer(boutonDebug, DebugPerformance.Instance != null); // Dans Unity et les builds « Development » seulement
             Montrer(boutonAccueil, !accueil);
 
             Etiquette(boutonGifles, GifleVisage.Activee ? "GIFLES : OUI" : "GIFLES : NON",
                       GifleVisage.Activee ? new Color(0.9f, 0.45f, 0.15f) : new Color(0.35f, 0.38f, 0.44f));
+            bool debug = DebugPerformance.Instance != null && DebugPerformance.Instance.Visible;
+            Etiquette(boutonDebug, debug ? "DEBUG : OUI" : "DEBUG : NON", debug ? new Color(0.55f, 0.35f, 0.75f) : new Color(0.35f, 0.38f, 0.44f));
             bool confirmer = Time.time - confirmationAccueil < 3f;
             Etiquette(boutonAccueil, confirmer ? "SÛR ? TOUCHE ENCORE" : "ACCUEIL", confirmer ? new Color(0.85f, 0.25f, 0.25f) : new Color(0.3f, 0.36f, 0.5f));
 
@@ -802,6 +805,13 @@ namespace PremiersGestes.Interface
         {
             if (ancienMenu != null) ancienMenu.BasculerGifles();
             else GifleVisage.Activee = !GifleVisage.Activee;
+            MettreAJourTextes();
+        }
+
+        /// <summary>Affiche ou cache le panneau de debug de performance (FPS, temps d'image, compressions…).</summary>
+        public void BasculerDebug()
+        {
+            if (DebugPerformance.Instance != null) DebugPerformance.Instance.Basculer();
             MettreAJourTextes();
         }
 
@@ -882,6 +892,7 @@ namespace PremiersGestes.Interface
             boutonRecommencer = BoutonMenu("BoutonRecommencer", "RECOMMENCER L'ÉTAPE", bleu, RecommencerEtape);
             boutonVictime = BoutonMenu("BoutonPresDeLaVictime", "PRÈS DE LA VICTIME", new Color(0.15f, 0.55f, 0.6f), PresDeLaVictime);
             boutonGifles = BoutonMenu("BoutonGifles", "GIFLES : NON", new Color(0.35f, 0.38f, 0.44f), BasculerGifles);
+            boutonDebug = BoutonMenu("BoutonDebug", "DEBUG : NON", new Color(0.35f, 0.38f, 0.44f), BasculerDebug);
             boutonAccueil = BoutonMenu("BoutonAccueil", "ACCUEIL", new Color(0.3f, 0.36f, 0.5f), Accueil);
 
             son = toile.gameObject.AddComponent<AudioSource>();
