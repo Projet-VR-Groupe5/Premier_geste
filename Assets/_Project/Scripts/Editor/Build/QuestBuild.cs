@@ -69,6 +69,23 @@ namespace PremiersGestes.EditorTools
             if (Build(false, out string path)) EditorUtility.RevealInFinder(path);
         }
 
+        // Build « Development » pour mesurer la performance sur le casque : panneau de debug (clic joystick gauche),
+        // fichiers CSV des mesures et temps CPU/GPU (Frame Timing Stats, activé le temps du build seulement)
+        [MenuItem("Premiers Gestes/Build/Construire l'APK Quest (mesures de performance)", priority = 22)]
+        static void BuildDevelopmentFromMenu()
+        {
+            bool avant = PlayerSettings.enableFrameTimingStats;
+            PlayerSettings.enableFrameTimingStats = true;
+            try
+            {
+                if (Build(true, out string path)) EditorUtility.RevealInFinder(path);
+            }
+            finally
+            {
+                PlayerSettings.enableFrameTimingStats = avant;
+            }
+        }
+
         public static void BuildFromCommandLine()
         {
             bool development = Environment.GetCommandLineArgs().Contains("-development");
