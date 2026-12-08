@@ -141,6 +141,48 @@ namespace PremiersGestes.Interface
         }
 
         private static AudioClip claque;
+        private static AudioClip ville;
+
+        /// <summary>
+        /// Bruit de fond de la ville, qui boucle (8 s) : grondement sourd de la circulation, deux voitures qui passent au loin,
+        /// un peu de souffle. Doux : on l'entend sans qu'il gêne les répliques.
+        /// </summary>
+        public static AudioClip Ville
+        {
+            get
+            {
+                if (ville != null) return ville;
+                const float duree = 8f, fondu = 0.5f;
+                int n = Mathf.CeilToInt(duree * Frequence), f = Mathf.CeilToInt(fondu * Frequence);
+                var brut = new float[n + f];
+                float grave = 0f, moyen = 0f;
+                for (int i = 0; i < brut.Length; i++)
+                {
+                    float t = i / (float)Frequence;
+                    grave = grave * 0.9985f + Bruit() * 0.02f;   // Grondement (bruit « brun » très grave)
+                    moyen = moyen * 0.97f + Bruit() * 0.05f;      // Rumeur de la circulation
+                    // Deux voitures qui passent : la rumeur monte puis redescend (une à 2 s, une à 5,5 s)
+                    float passage = 0.35f * Mathf.Exp(-Mathf.Pow((t % duree - 2f) / 0.9f, 2f))
+                                    + 0.25f * Mathf.Exp(-Mathf.Pow((t % duree - 5.5f) / 1.2f, 2f));
+                    brut[i] = 2.2f * grave + (0.6f + passage) * moyen + 0.015f * Bruit();
+                }
+                // La fin se fond dans le début : la boucle ne claque pas
+                var donnees = new float[n];
+                for (int i = 0; i < n; i++)
+                {
+                    float v = brut[i];
+                    if (i < f)
+                    {
+                        float k = i / (float)f;
+                        v = brut[i] * k + brut[n + i] * (1f - k);
+                    }
+                    donnees[i] = Mathf.Clamp(v * 0.4f, -1f, 1f);
+                }
+                ville = AudioClip.Create("Ville", n, 1, Frequence, false);
+                ville.SetData(donnees, 0);
+                return ville;
+            }
+        }
 
         /// <summary>Coup de klaxon.</summary>
         public static AudioClip Klaxon

@@ -20,8 +20,24 @@ public class KneelHeightAdjuster : MonoBehaviour
     [Tooltip("Dans Unity sans casque (simulateur XR) : hauteur des yeux du joueur debout (en mètres).")]
     public float hauteurYeuxEditeur = 1.6f;
 
+    [Tooltip("Mode assis : hauteur des yeux d'un adulte debout, à laquelle la vue est remontée (en mètres).")]
+    public float hauteurYeuxDebout = 1.6f;
+
+    [Tooltip("Assis sur le banc, à l'arrière de l'ambulance : hauteur des yeux visée au-dessus du plancher (en mètres).")]
+    public float hauteurYeuxAssis = 1.15f;
+
+    /// <summary>Le joueur est assis dans l'ambulance (la vue a été baissée) ; il se relève au changement d'étape.</summary>
+    public bool AssisDansLAmbulance { get; private set; }
+
+    /// <summary>
+    /// Mode assis (bouton de la montre) : le joueur joue assis sur une chaise, la vue est remontée à hauteur d'adulte debout.
+    /// Le massage à genoux marche toujours (la vue redescend à hauteur de la victime).
+    /// </summary>
+    public static bool ModeAssis { get; private set; }
+
     private bool estAGenoux;
     private float hauteurAvantGenoux;
+    private float rehausse; // Ce que le mode assis a ajouté à la hauteur de la vue
 
     private void Start()
     {
@@ -73,6 +89,37 @@ public class KneelHeightAdjuster : MonoBehaviour
         if (cameraOffset == null || !estAGenoux) return;
         SetHauteur(hauteurAvantGenoux);
         estAGenoux = false;
+        AssisDansLAmbulance = false;
+    }
+
+    /// <summary>
+    /// Assis sur le banc de l'ambulance (fin du scénario) : la vue descend à hauteur d'une personne assise,
+    /// comme pour s'agenouiller (un joueur déjà assis dans la vraie vie ne descend presque pas). StandUp la remet.
+    /// </summary>
+    public void Asseoir()
+    {
+        if (cameraOffset == null) return;
+        if (estAGenoux) StandUp();
+        hauteurAvantGenoux = cameraOffset.localPosition.y;
+        float descente = Mathf.Clamp(HauteurYeux() - hauteurYeuxAssis, 0f, 0.8f);
+        SetHauteur(hauteurAvantGenoux - descente);
+        estAGenoux = true;
+        AssisDansLAmbulance = true;
+    }
+
+    /// <summary>Bouton « MODE ASSIS » de la montre.</summary>
+    public void BasculerModeAssis() => ActiverModeAssis(!ModeAssis);
+
+    public void ActiverModeAssis(bool actif)
+    {
+        if (cameraOffset == null || actif == ModeAssis) return;
+        // Assis : la vue monte de ce qu'il manque pour être à hauteur d'adulte debout (rien si le joueur est déjà debout)
+        float hauteurDebout = HauteurYeux() + (estAGenoux ? hauteurAvantGenoux - cameraOffset.localPosition.y : 0f);
+        float ecart = actif ? Mathf.Clamp(hauteurYeuxDebout - hauteurDebout, 0f, 0.9f) : -rehausse;
+        rehausse = actif ? ecart : 0f;
+        SetHauteur(cameraOffset.localPosition.y + ecart);
+        if (estAGenoux) hauteurAvantGenoux += ecart;
+        ModeAssis = actif;
     }
 
     // Hauteur réelle des yeux au-dessus du sol du joueur

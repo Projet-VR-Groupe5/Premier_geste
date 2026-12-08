@@ -65,9 +65,19 @@ namespace PremiersGestes.Interface
         [Tooltip("Le casque perd souvent la main gauche quand la main droite passe devant (pour toucher l'écran) : " +
                  "la montre garde sa place pendant ce temps (en secondes), au lieu de disparaître et de déplacer l'écran.")]
         public float graceSuiviMain = 0.7f;
-        [Tooltip("Lissage du mouvement de la montre (en secondes) : le suivi des mains tremble un peu.")]
-        [Range(0f, 0.2f)]
-        public float lissage = 0.06f;
+        [Tooltip("Stabilité de la montre quand le bras ne bouge pas (en Hz) : plus c'est bas, plus elle est stable " +
+                 "(le suivi des mains tremble un peu). Quand le bras bouge, la montre suit sans traîner.")]
+        [Range(0.3f, 5f)]
+        public float stabiliteRepos = 0.8f;
+        [Tooltip("Quand le bras bouge vite, la montre suit plus vite : plus c'est haut, moins elle traîne.")]
+        [Range(0f, 30f)]
+        public float reactivite = 10f;
+        [Tooltip("Les tout petits tremblements sont ignorés : la montre ne bouge pas pour moins que ça (en mètres).")]
+        [Range(0f, 0.01f)]
+        public float zoneMorte = 0.003f;
+        [Tooltip("Pareil pour la rotation (en degrés).")]
+        [Range(0f, 5f)]
+        public float zoneMorteAngle = 1.5f;
 
         /// <summary>Page affichée : 0 = À FAIRE, 1 = ÉTAPES, 2 = MENU.</summary>
         public int Page { get; private set; }
@@ -79,6 +89,8 @@ namespace PremiersGestes.Interface
         public bool SurLaVraieMain { get; private set; }
         /// <summary>La montre est visible (une main ou une manette gauche est suivie).</summary>
         public bool Portee { get; private set; }
+        /// <summary>La main gauche est perdue un instant : la montre garde sa place mais son boîtier est caché.</summary>
+        public bool BoitierCache { get; private set; }
 
         public string TexteCadran => cadran != null && cadran.text != null ? cadran.text : "";
         public string TexteContenu => contenu != null && contenu.text != null ? contenu.text : "";
@@ -92,8 +104,9 @@ namespace PremiersGestes.Interface
         private TMP_Text cadran, titre, contenu, points;
         private RectTransform zoneMenu;
         private readonly List<Button> boutonsMenu = new List<Button>();
-        private Button boutonCommencer, boutonExamen, boutonRepeter, boutonRecommencer, boutonVictime, boutonGifles, boutonAccueil;
+        private Button boutonCommencer, boutonExamen, boutonRepeter, boutonRecommencer, boutonVictime, boutonGifles, boutonAssis, boutonAccueil;
         private Button flecheGauche, flecheDroite;
+        private Button boutonAppel; // « APPELER LE 911 » : le téléphone est dans la montre
         private AudioSource son;
         private HapticImpulsePlayer vibreur;
 
@@ -120,7 +133,17 @@ namespace PremiersGestes.Interface
         private float finEnfonce;
         private Transform boutManette;
         private float bloqueJusqua;          // Après Commencer, Près de la victime… l'écran ne se rouvre pas tout de suite
-        private Vector3 montreALOuverture;   // Place de la montre quand l'écran s'est ouvert : l'écran reste immobile ensuite
+        // Le grand écran est rangé dans le repère du joueur : il le suit quand il marche au joystick ou se téléporte,
+        // mais reste immobile quand le poignet ou la tête bougent un peu
+        private Vector3 montreALOuverture;   // Place de la montre (ou de la tête) quand l'écran s'est placé
+        private Vector3 teteALOuverture;
+        private Pose ecranLocal, ecranVise;  // Où est l'écran, et où il glisse
+        private bool ecranConnu;
+        private float fermeA = -10f;
+        // Filtre de la montre (repère du joueur) : très lisse au repos, sans retard quand le bras bouge
+        private Pose poseFiltree, afficheeLocale;
+        private Vector3 vitesseFiltree, rotationFiltree;
+        private float sautDepuis = -1f;
         // Dernière place du poignet gauche vu par le casque (dans le repère du joueur) et quand
         private Pose dernierPoignet;
         private float poignetVuA = -10f;
@@ -135,6 +158,7 @@ namespace PremiersGestes.Interface
         private TelephonePoche telephone;
         private TelephoneAppel appel;
         private PassantDEA passant;
+        private PorterDEA porteur;
         private CompteurCompressions compteur;
         private DeaController dea;
 
@@ -158,8 +182,10 @@ namespace PremiersGestes.Interface
             zone = FindAnyObjectByType<VerifierZone>();
             epaule = FindAnyObjectByType<ValiderEtapeInteraction>();
             telephone = FindAnyObjectByType<TelephonePoche>();
+            if (telephone != null) telephone.RemplacerParLaMontre(); // On appelle le 911 depuis la montre : plus de téléphone dans la poche
             appel = FindAnyObjectByType<TelephoneAppel>();
             passant = FindAnyObjectByType<PassantDEA>();
+            porteur = FindAnyObjectByType<PorterDEA>();
             compteur = FindAnyObjectByType<CompteurCompressions>();
             dea = FindAnyObjectByType<DeaController>();
 
@@ -267,6 +293,14 @@ namespace PremiersGestes.Interface
 
             Portee = pose.HasValue;
             if (visuel.gameObject.activeSelf != Portee) visuel.gameObject.SetActive(Portee);
+            // Main perdue un instant : la montre garde sa place (elle reste « portée », pas de saut quand la main revient),
+            // mais le boîtier est caché : on ne voit plus une montre qui flotte toute seule (vidéo du 7 décembre)
+            bool cacher = SurLaVraieMain && (mains == null || !mains.Main(0).suivie);
+            if (cacher != BoitierCache)
+            {
+                BoitierCache = cacher;
+                foreach (Transform piece in visuel) piece.gameObject.SetActive(!cacher);
+            }
             // Sens du texte du cadran, comme une vraie montre : sur la main, le « 12 » est à l'opposé du pouce
             // (poignet levé devant les yeux, doigts vers la droite : le texte est droit) ;
             // sur la manette (on baisse les yeux vers le dessus du poignet), le haut du texte va vers l'avant.
@@ -280,14 +314,67 @@ namespace PremiersGestes.Interface
 
             // Lissage dans le repère du joueur (pas de retard quand il marche ou tourne) ; un grand saut est suivi tout de suite
             Pose cible = VersJoueur(joueur, pose.Value);
-            Pose actuelle = VersJoueur(joueur, new Pose(visuel.position, visuel.rotation));
-            bool saut = !poseConnue || etaitSurLaMain != SurLaVraieMain || Vector3.Distance(actuelle.position, cible.position) > 0.25f;
-            float k = saut || lissage <= 0f ? 1f : 1f - Mathf.Exp(-Time.deltaTime / lissage);
-            Pose lissee = new Pose(Vector3.Lerp(actuelle.position, cible.position, k), Quaternion.Slerp(actuelle.rotation, cible.rotation, k));
-            lissee = DuJoueur(joueur, lissee);
-            visuel.SetPositionAndRotation(lissee.position, lissee.rotation);
+            bool loin = Vector3.Distance(poseFiltree.position, cible.position) > 0.25f || Quaternion.Angle(poseFiltree.rotation, cible.rotation) > 100f;
+            // Le casque se trompe parfois sur la main pendant une image ou deux (le poignet saute ou se retourne) :
+            // la montre attend que ça dure avant de suivre, au lieu de clignoter d'un endroit à l'autre
+            if (loin && poseConnue && etaitSurLaMain == SurLaVraieMain)
+            {
+                if (sautDepuis < 0f) sautDepuis = Time.time;
+                if (Time.time - sautDepuis < 0.12f)
+                {
+                    Pose gardee = DuJoueur(joueur, afficheeLocale); // La montre reste où elle était (et suit le joueur s'il avance)
+                    visuel.SetPositionAndRotation(gardee.position, gardee.rotation);
+                    return;
+                }
+            }
+            else sautDepuis = -1f;
+            bool saut = !poseConnue || etaitSurLaMain != SurLaVraieMain || loin;
+            if (saut)
+            {
+                poseFiltree = cible;
+                vitesseFiltree = rotationFiltree = Vector3.zero;
+                afficheeLocale = cible;
+            }
+            else
+            {
+                Filtrer(cible);
+                // Les tout petits tremblements qui restent ne font pas bouger la montre
+                Vector3 ecart = poseFiltree.position - afficheeLocale.position;
+                float distance = ecart.magnitude;
+                if (distance > zoneMorte) afficheeLocale.position += ecart * ((distance - zoneMorte) / distance);
+                float angle = Quaternion.Angle(afficheeLocale.rotation, poseFiltree.rotation);
+                if (angle > zoneMorteAngle) afficheeLocale.rotation = Quaternion.Slerp(afficheeLocale.rotation, poseFiltree.rotation, (angle - zoneMorteAngle) / angle);
+            }
+            Pose affichee = DuJoueur(joueur, afficheeLocale);
+            visuel.SetPositionAndRotation(affichee.position, affichee.rotation);
             poseConnue = true;
             etaitSurLaMain = SurLaVraieMain;
+        }
+
+        // Filtre « One Euro » : quand la main est presque immobile, on lisse beaucoup (le tremblement disparaît) ;
+        // quand elle bouge vite, on lisse peu (la montre ne traîne pas derrière le poignet).
+        private void Filtrer(Pose cible)
+        {
+            float dt = Mathf.Max(Time.deltaTime, 0.0001f);
+            float aVitesse = Alpha(dt, 1f); // La vitesse elle-même est lissée (sinon le tremblement passe pour du mouvement)
+
+            vitesseFiltree = Vector3.Lerp(vitesseFiltree, (cible.position - poseFiltree.position) / dt, aVitesse);
+            poseFiltree.position = Vector3.Lerp(poseFiltree.position, cible.position, Alpha(dt, stabiliteRepos + reactivite * vitesseFiltree.magnitude));
+
+            Quaternion delta = cible.rotation * Quaternion.Inverse(poseFiltree.rotation);
+            delta.ToAngleAxis(out float angle, out Vector3 axe);
+            if (angle > 180f) angle -= 360f;
+            Vector3 rotation = Mathf.Abs(angle) > 0.01f && !float.IsNaN(axe.x) && !float.IsInfinity(axe.x) ? axe * (angle * Mathf.Deg2Rad / dt) : Vector3.zero;
+            rotationFiltree = Vector3.Lerp(rotationFiltree, rotation, aVitesse);
+            // 1 rad/s ≈ 0,1 m/s au bout du cadran pour un bras qui tourne : même réglage que la position, à l'échelle
+            poseFiltree.rotation = Quaternion.Slerp(poseFiltree.rotation, cible.rotation, Alpha(dt, stabiliteRepos + reactivite * 0.4f * rotationFiltree.magnitude));
+        }
+
+        // Part du chemin à faire en un pas de temps pour une fréquence de coupure donnée (en Hz)
+        private static float Alpha(float dt, float frequence)
+        {
+            float tau = 1f / (2f * Mathf.PI * Mathf.Max(frequence, 0.01f));
+            return 1f / (1f + tau / dt);
         }
 
         private static Pose VersJoueur(Transform joueur, Pose monde)
@@ -330,7 +417,17 @@ namespace PremiersGestes.Interface
             ScenarioManager scenario = ScenarioManager.Instance;
             if (scenario == null || scenario.CurrentStep != ScenarioStepId.Cpr || compteur == null) return false;
             if (compteur.MainsPosees) return true;
-            return compteur.pointCompression != null && Vector3.Distance(visuel.position, compteur.pointCompression.position) < 0.35f;
+            // Pendant le massage, même avec une seule main suivie (vidéo du 7 décembre, à 87 s) : la montre ou une main
+            // près de la poitrine, c'est qu'on masse ; l'écran ne s'ouvre pas
+            if (compteur.pointCompression != null)
+            {
+                Vector3 poitrine = compteur.pointCompression.position;
+                if (Vector3.Distance(visuel.position, poitrine) < 0.5f) return true;
+                for (int i = 0; mains != null && i < 2; i++)
+                    if (mains.Main(i).suivie && Vector3.Distance(mains.Main(i).poignet.position, poitrine) < 0.5f) return true;
+            }
+            // Les vraies mains massent mais la gauche n'est pas vue : la montre serait sur la manette posée ; elle ne s'ouvre pas
+            return !SurLaVraieMain && mains != null && mains.Main(1).suivie;
         }
 
         /// <summary>Le joueur lit-il sa montre en ce moment ? (Faux pendant le massage, mains sur la poitrine.)</summary>
@@ -367,6 +464,7 @@ namespace PremiersGestes.Interface
             }
             if (!ouverte)
             {
+                if (change) fermeA = Time.time;
                 confirmationAccueil = -10f;
                 for (int i = 0; i < 2; i++) Oublier(i);
             }
@@ -383,6 +481,7 @@ namespace PremiersGestes.Interface
         private void PlacerEcran()
         {
             if (tete == null) return;
+            Transform joueur = tete.parent;
             Vector3 cible;
             if (Epinglee || !Portee)
             {
@@ -395,20 +494,44 @@ namespace PremiersGestes.Interface
                 Vector3 versYeux = (tete.position - visuel.position).normalized;
                 cible = visuel.position + Vector3.up * 0.1f + versYeux * 0.04f;
             }
-            Quaternion rotation = Quaternion.LookRotation(cible - tete.position, Vector3.up);
+            Pose cibleLocale = VersJoueur(joueur, new Pose(cible, Quaternion.LookRotation(cible - tete.position, Vector3.up)));
+            Vector3 repere = VersJoueur(joueur, new Pose(Epinglee || !Portee ? tete.position : visuel.position, Quaternion.identity)).position;
+            Vector3 teteLocale = VersJoueur(joueur, new Pose(tete.position, Quaternion.identity)).position;
+
             if (premierePlace)
             {
-                ecran.SetPositionAndRotation(cible, rotation);
-                montreALOuverture = Portee ? visuel.position : tete.position;
                 premierePlace = false;
-                return;
+                // Rouvert juste après (on a baissé le poignet une seconde) presque au même endroit :
+                // l'écran reprend sa place au lieu de sauter de quelques centimètres à chaque fois
+                bool reprendre = ecranConnu && !Epinglee && Portee && Time.time - fermeA < 4f
+                                 && Vector3.Distance(cibleLocale.position, ecranVise.position) < 0.15f;
+                ecranVise = reprendre ? ecranVise : cibleLocale;
+                ecranLocal = ecranVise;
+                montreALOuverture = repere;
+                teteALOuverture = teteLocale;
+                ecranConnu = true;
             }
-            // Une fois ouvert, l'écran reste immobile : on peut viser ses boutons même si le poignet bouge un peu.
-            // Il ne se replace que si la montre est partie loin (le joueur a marché ou s'est retourné).
-            // Montre plus vue du tout : l'écran ne bouge pas (avant, il sautait devant les yeux puis revenait).
-            if (!Epinglee && !Portee) return;
-            Vector3 repere = !Epinglee ? visuel.position : tete.position;
-            if (Vector3.Distance(repere, montreALOuverture) > 0.35f) premierePlace = true;
+            else if (Epinglee || Portee)
+            {
+                // Une fois ouvert, l'écran reste immobile : on peut viser ses boutons même si le poignet ou la tête bougent un peu.
+                // Il ne se replace (en glissant) que si la montre est partie loin ou si le joueur s'est déplacé dans la pièce.
+                // Montre plus vue du tout : l'écran ne bouge pas (avant, il sautait devant les yeux puis revenait).
+                if (Vector3.Distance(repere, montreALOuverture) > 0.35f || Plat(teteLocale - teteALOuverture).magnitude > 0.6f)
+                {
+                    ecranVise = cibleLocale;
+                    montreALOuverture = repere;
+                    teteALOuverture = teteLocale;
+                }
+            }
+            // Vers sa nouvelle place, l'écran glisse au lieu de sauter
+            if (ecranLocal.position != ecranVise.position || ecranLocal.rotation != ecranVise.rotation)
+            {
+                float k = 1f - Mathf.Exp(-Time.deltaTime / 0.08f);
+                ecranLocal = new Pose(Vector3.Lerp(ecranLocal.position, ecranVise.position, k), Quaternion.Slerp(ecranLocal.rotation, ecranVise.rotation, k));
+                if (Vector3.Distance(ecranLocal.position, ecranVise.position) < 0.001f) ecranLocal = ecranVise;
+            }
+            Pose monde = DuJoueur(joueur, ecranLocal);
+            ecran.SetPositionAndRotation(monde.position, monde.rotation);
         }
 
         // Pendant qu'on lit sa montre, le joystick droit fait défiler les pages au lieu de tourner
@@ -615,6 +738,7 @@ namespace PremiersGestes.Interface
             string survie = ChanceSurvie.Instance != null ? ChanceSurvie.Instance.Texte : "";
 
             cadran.text = etape == ScenarioStepId.Welcome ? "<size=60%>Regarde-moi</size>\nMENU"
+                        : PeutAppeler(etape) ? "<size=60%>Regarde-moi</size>\n<color=#5BE07A>911</color>"
                         : etape == ScenarioStepId.End ? $"FIN\n<size=65%>{survie}</size>"
                         : $"{NomsEtapes.Numero(etape)}/{NomsEtapes.NombreEtapes}\n<size=65%><color=#FF8A80>♥</color> {survie}</size>";
 
@@ -626,9 +750,44 @@ namespace PremiersGestes.Interface
 
             zoneMenu.gameObject.SetActive(Page == PageMenu);
             contenu.gameObject.SetActive(Page != PageMenu);
+            bool boutonAppelVisible = Page == PageAFaire && PeutAppeler(etape);
+            Montrer(boutonAppel, boutonAppelVisible);
+            // Le texte laisse la place au bouton vert en bas de l'écran
+            Vector2 taille = boutonAppelVisible ? new Vector2(200f, 88f) : new Vector2(200f, 126f);
+            if (contenu.rectTransform.sizeDelta != taille)
+            {
+                contenu.rectTransform.sizeDelta = taille;
+                contenu.rectTransform.anchoredPosition = boutonAppelVisible ? new Vector2(0f, 15f) : new Vector2(0f, -4f);
+            }
             if (Page == PageAFaire) contenu.text = TexteAFaire(etape);
             else if (Page == PageEtapes) contenu.text = TexteEtapes(etape, survie);
             else MettreAJourMenu(etape);
+        }
+
+        // La fin : aider l'ambulancier (soulever la victime, pousser la civière), monter dans l'ambulance, puis le bilan
+        private string TexteFin()
+        {
+            var evacuation = PremiersGestes.Characters.Evacuation.AttendLaFin ? PremiersGestes.Characters.Evacuation.Instance : null;
+            if (evacuation == null)
+                return "<b>Bravo, c'est terminé !</b>\n" + Coche(true) + "Les ambulanciers prennent le relais\n" + Coche(false) + "Regarde ton bilan";
+
+            var phase = evacuation.EtapeEvacuation;
+            bool attendre = phase <= PremiersGestes.Characters.Evacuation.Phase.Civiere;
+            bool souleve = phase >= PremiersGestes.Characters.Evacuation.Phase.Pousser;
+            bool pousse = phase >= PremiersGestes.Characters.Evacuation.Phase.Chargement;
+            bool monte = phase >= PremiersGestes.Characters.Evacuation.Phase.Interieur;
+            var t = new System.Text.StringBuilder("<b>Fin · Aide les secours</b>\n");
+            t.Append(Coche(souleve)).Append("Soulève la victime avec l'ambulancier\n");
+            t.Append(Coche(pousse)).Append("Pousse la civière jusqu'à l'ambulance\n");
+            t.Append(Coche(monte)).Append("Monte dans l'ambulance");
+            if (phase == PremiersGestes.Characters.Evacuation.Phase.Terminee) t.Append('\n').Append(Coche(false)).Append("Regarde ton bilan");
+            if (attendre)
+                t.Append('\n').Append(Aide("attends : l'ambulancier masse, puis il va chercher la civière."));
+            else if (phase == PremiersGestes.Characters.Evacuation.Phase.Soulever)
+                t.Append('\n').Append(Aide(MainsVraies ? "pince la poignée verte sur ses jambes (ou montre-la du doigt et pince)." : "attrape la poignée verte sur ses jambes (bouton de saisie)."));
+            else if (phase == PremiersGestes.Characters.Evacuation.Phase.Pousser)
+                t.Append('\n').Append(Aide(MainsVraies ? "pince la poignée verte au pied de la civière et garde-la." : "tiens la poignée verte au pied de la civière (bouton de saisie)."));
+            return t.ToString();
         }
 
         private static string Coche(bool fait) => fait ? "<color=#5BE07A>●</color> " : "<color=#9AA8B8>○</color> ";
@@ -641,9 +800,9 @@ namespace PremiersGestes.Interface
             if (etape == ScenarioStepId.Welcome)
                 return "<b>Bienvenue !</b>\n" + Coche(false) + "Fais glisser l'écran jusqu'à <b>MENU</b>\n"
                        + Coche(false) + "Touche <b>COMMENCER</b> (guidé) ou <b>MODE EXAMEN</b>\n"
-                       + Aide("Glisser : passe le doigt sur l'écran, touche les flèches ◄ ►, ou pousse le joystick droit.");
-            if (etape == ScenarioStepId.End)
-                return "<b>Bravo, c'est terminé !</b>\n" + Coche(true) + "Les ambulanciers prennent le relais\n" + Coche(false) + "Regarde ton bilan";
+                       + Aide("Glisser : passe le doigt sur l'écran, touche les flèches ◄ ►, ou pousse le joystick droit.")
+                       + (MainsVraies ? "\n" + Aide("Sans manettes : pince en visant le sol, relâche pour t'y téléporter. Assis ? Touche MODE ASSIS.") : "");
+            if (etape == ScenarioStepId.End) return TexteFin();
 
             var t = new System.Text.StringBuilder();
             t.Append($"<b>{NomsEtapes.Numero(etape)}/{NomsEtapes.NombreEtapes} · {NomsEtapes.Nom(etape)}</b>\n");
@@ -673,12 +832,20 @@ namespace PremiersGestes.Interface
                 }
                 case ScenarioStepId.CallForHelp:
                 {
-                    bool sorti = telephone != null && (telephone.EnMain || appelVu);
-                    t.Append(Coche(sorti)).Append("Sors ton téléphone (poche de poitrine)\n");
-                    t.Append(Coche(appelVu)).Append("Appelle le 911 et réponds au répartiteur\n");
-                    t.Append(Coche(passant != null && passant.AEteEnvoye)).Append("Envoie un passant chercher le DEA\n");
-                    t.Append(Aide(vraies ? "Pince le téléphone (pouce + index) et garde-le serré. Passant : montre-le du doigt et pince."
-                                         : "Téléphone : approche la manette droite et serre le bouton de prise (sur le côté). Passant : vise-le avec le rayon et appuie sur la gâchette."));
+                    bool envoye = (passant != null && passant.AEteEnvoye) || (porteur != null && porteur.DejaPris);
+                    if (appel != null && appel.AppelEnCours)
+                    {
+                        // L'écran de la montre devient celui du téléphone : durée de l'appel et ce que dit le répartiteur
+                        int s = Mathf.FloorToInt(Time.time - appel.DebutAppel);
+                        t.Append($"<color=#5BE07A>●</color> <b>Appel en cours · 9-1-1</b>   {s / 60}:{s % 60:00}\n");
+                        if (!string.IsNullOrEmpty(appel.RepliqueEnCours)) t.Append($"<i>« {appel.RepliqueEnCours} »</i>\n");
+                        t.Append(Coche(envoye)).Append("DEA : envoie un passant, ou vas-y\n");
+                        break;
+                    }
+                    t.Append(Coche(appelVu)).Append("Appelle le 911 : touche le bouton vert\n");
+                    t.Append(Coche(envoye)).Append("DEA : envoie un passant, ou vas-y\n");
+                    t.Append(Aide(vraies ? "Touche APPELER LE 911 avec l'index droit. Passant : montre-le du doigt et pince. Ou va à la borne verte (flèche verte) et pince la poignée du DEA."
+                                         : "Touche APPELER LE 911 avec la manette droite. Passant : vise-le et appuie sur la gâchette. Ou va à la borne verte (flèche verte) et prends le DEA (bouton de prise)."));
                     break;
                 }
                 case ScenarioStepId.Cpr:
@@ -696,9 +863,15 @@ namespace PremiersGestes.Interface
                 }
                 case ScenarioStepId.Aed:
                 {
-                    bool livre = passant == null || passant.Actuel == PassantDEA.Etat.Livre;
+                    bool livre = dea == null || dea.PeutServir;
                     int posees = dea != null ? dea.ElectrodesPosees : 0;
-                    if (!livre) t.Append(Coche(false)).Append("Attends le DEA : le passant te l'apporte\n");
+                    if (!livre)
+                    {
+                        bool passantEnRoute = passant != null && (passant.Actuel == PassantDEA.Etat.VaChercher || passant.Actuel == PassantDEA.Etat.Revient);
+                        if (porteur != null && porteur.Porte) t.Append(Coche(false)).Append("Pose le DEA dans le cercle vert\n");
+                        else if (passantEnRoute) t.Append(Coche(false)).Append("Attends le DEA : le passant te l'apporte\n");
+                        else t.Append(Coche(false)).Append("Va chercher le DEA : borne verte, sous la flèche verte (ou le passant y va)\n");
+                    }
                     t.Append(Coche(posees >= 1)).Append("Électrode 1 sur un rond vert\n");
                     t.Append(Coche(posees >= 2)).Append("Électrode 2 sur l'autre rond vert\n");
                     t.Append(Coche(dea != null && dea.Pret)).Append(dea != null && dea.EnAnalyse ? "Analyse… ne touche pas la victime\n" : "Analyse du DEA\n");
@@ -737,10 +910,12 @@ namespace PremiersGestes.Interface
             Montrer(boutonRecommencer, !accueil && !fin);
             Montrer(boutonVictime, etape >= ScenarioStepId.CheckVictim && etape <= ScenarioStepId.Aed && placer != null && placer.pointVictime != null);
             Montrer(boutonGifles, accueil || !examen);
+            Montrer(boutonAssis, true);
             Montrer(boutonAccueil, !accueil);
 
             Etiquette(boutonGifles, GifleVisage.Activee ? "GIFLES : OUI" : "GIFLES : NON",
                       GifleVisage.Activee ? new Color(0.9f, 0.45f, 0.15f) : new Color(0.35f, 0.38f, 0.44f));
+            EtiquetteAssis();
             bool confirmer = Time.time - confirmationAccueil < 3f;
             Etiquette(boutonAccueil, confirmer ? "SÛR ? TOUCHE ENCORE" : "ACCUEIL", confirmer ? new Color(0.85f, 0.25f, 0.25f) : new Color(0.3f, 0.36f, 0.5f));
 
@@ -792,6 +967,19 @@ namespace PremiersGestes.Interface
 
         public void RecommencerEtape() => ScenarioManager.Instance?.RestartStep();
 
+        // Le 911 se compose depuis la montre : à l'étape Alerter, tant que l'appel n'a pas eu lieu
+        private bool PeutAppeler(ScenarioStepId etape) => etape == ScenarioStepId.CallForHelp && appel != null && !appel.AppelEnCours && !appelVu;
+
+        /// <summary>Bouton vert « APPELER LE 911 » de la montre : le répartiteur répond (son et texte sur la montre).</summary>
+        public void Appeler911()
+        {
+            if (appel == null || ScenarioManager.Instance == null || ScenarioManager.Instance.CurrentStep != ScenarioStepId.CallForHelp) return;
+            appel.Decrocher();
+            appelVu = true;
+            Vibrer(0.5f, 0.1f);
+            MettreAJourTextes();
+        }
+
         public void PresDeLaVictime()
         {
             if (placer != null) placer.AllerPresDeLaVictime();
@@ -803,6 +991,21 @@ namespace PremiersGestes.Interface
             if (ancienMenu != null) ancienMenu.BasculerGifles();
             else GifleVisage.Activee = !GifleVisage.Activee;
             MettreAJourTextes();
+        }
+
+        /// <summary>Mode assis : pour jouer assis sur une chaise, la vue est remontée à hauteur d'adulte debout.</summary>
+        public void BasculerModeAssis()
+        {
+            KneelHeightAdjuster hauteur = FindAnyObjectByType<KneelHeightAdjuster>();
+            if (hauteur != null) hauteur.BasculerModeAssis();
+            EtiquetteAssis(); // Tout de suite, même si l'écran de la montre est fermé (il ne se met à jour qu'ouvert)
+            MettreAJourTextes();
+        }
+
+        private void EtiquetteAssis()
+        {
+            Etiquette(boutonAssis, KneelHeightAdjuster.ModeAssis ? "MODE ASSIS : OUI" : "MODE ASSIS : NON",
+                      KneelHeightAdjuster.ModeAssis ? new Color(0.2f, 0.55f, 0.45f) : new Color(0.35f, 0.38f, 0.44f));
         }
 
         /// <summary>Accueil : il faut toucher deux fois (la 2e dans les 3 secondes) pour tout recommencer.</summary>
@@ -871,6 +1074,10 @@ namespace PremiersGestes.Interface
             flecheGauche = Bouton(toile, "FlecheGauche", "◄", new Vector2(-116f, 0f), new Vector2(26f, 124f), new Color(0.2f, 0.3f, 0.45f, 0.9f), PagePrecedente);
             flecheDroite = Bouton(toile, "FlecheDroite", "►", new Vector2(116f, 0f), new Vector2(26f, 124f), new Color(0.2f, 0.3f, 0.45f, 0.9f), PageSuivante);
 
+            // Le téléphone est dans la montre : à l'étape Alerter, un gros bouton vert en bas de la page À FAIRE appelle le 911
+            boutonAppel = Bouton(toile, "BoutonAppel911", "APPELER LE 911", new Vector2(0f, -52f), new Vector2(170f, 34f), new Color(0.15f, 0.65f, 0.3f), Appeler911);
+            boutonAppel.gameObject.SetActive(false);
+
             zoneMenu = new GameObject("PageMenu", typeof(RectTransform)).GetComponent<RectTransform>();
             zoneMenu.SetParent(toile, false);
             zoneMenu.sizeDelta = new Vector2(200f, 140f);
@@ -882,6 +1089,7 @@ namespace PremiersGestes.Interface
             boutonRecommencer = BoutonMenu("BoutonRecommencer", "RECOMMENCER L'ÉTAPE", bleu, RecommencerEtape);
             boutonVictime = BoutonMenu("BoutonPresDeLaVictime", "PRÈS DE LA VICTIME", new Color(0.15f, 0.55f, 0.6f), PresDeLaVictime);
             boutonGifles = BoutonMenu("BoutonGifles", "GIFLES : NON", new Color(0.35f, 0.38f, 0.44f), BasculerGifles);
+            boutonAssis = BoutonMenu("BoutonAssis", "MODE ASSIS : NON", new Color(0.35f, 0.38f, 0.44f), BasculerModeAssis);
             boutonAccueil = BoutonMenu("BoutonAccueil", "ACCUEIL", new Color(0.3f, 0.36f, 0.5f), Accueil);
 
             son = toile.gameObject.AddComponent<AudioSource>();

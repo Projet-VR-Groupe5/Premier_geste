@@ -69,6 +69,7 @@ namespace PremiersGestes.Interactions
         private XRGrabInteractable grab;
         private Transform repere, bulle;        // Repère bleu du mode Guidé, sous-titres du 911
         private bool accessoiresCherches;
+        private bool bulleSuitLaTete;           // Les sous-titres suivent déjà doucement le regard
         private Vector3 centreLocal;            // Centre du modèle, dans le repère du téléphone
         private Vector3 axeLongueur = Vector3.up, axeFace = Vector3.forward; // Idem : haut du téléphone, côté écran
         private bool formeConnue;
@@ -137,8 +138,19 @@ namespace PremiersGestes.Interactions
         /// <summary>Vrai quand le téléphone est visible et qu'on peut le prendre (étape Alerter).</summary>
         public bool Visible { get; private set; } = true;
 
+        /// <summary>La montre sert de téléphone : celui de la poche reste toujours caché (il garde le haut-parleur du 911).</summary>
+        public bool RemplaceParLaMontre { get; private set; }
+
+        /// <summary>Appelé par la montre connectée : on appelle le 911 depuis le poignet, plus d'objet à sortir ou à échapper.</summary>
+        public void RemplacerParLaMontre()
+        {
+            RemplaceParLaMontre = true;
+            Montrer(false);
+        }
+
         private void Montrer(bool visible)
         {
+            if (RemplaceParLaMontre) visible = false;
             Visible = visible;
             foreach (Renderer rendu in GetComponentsInChildren<Renderer>(true))
             {
@@ -290,7 +302,7 @@ namespace PremiersGestes.Interactions
                 repere.position = centre + haut * (demiLongueur + 0.05f);
                 // Une fois en main, le repère ne sert plus : il cacherait l'écran du téléphone
                 if (rendusRepere == null || rendusRepere.Length == 0) rendusRepere = repere.GetComponentsInChildren<Renderer>(true);
-                bool montrer = !EnMain;
+                bool montrer = !EnMain && !RemplaceParLaMontre;
                 foreach (Renderer rendu in rendusRepere)
                     if (rendu != null && rendu.enabled != montrer) rendu.enabled = montrer;
             }
@@ -298,15 +310,25 @@ namespace PremiersGestes.Interactions
             Vector3 versTelephone = centre - tete.position;
             if (versTelephone.sqrMagnitude < 0.6f * 0.6f) // Dans la poche de poitrine ou à l'oreille : lisible devant soi
             {
-                Vector3 devant = tete.forward;
-                devant.y = 0f;
-                if (devant.sqrMagnitude < 0.0001f) devant = Vector3.forward;
-                bulle.position = tete.position + devant.normalized * 0.7f + Vector3.down * 0.15f;
+                // Dans la direction du regard, un peu sous le centre de la vue, et ils suivent doucement la tête.
+                // Vidéo du 7 décembre : calculés à plat, ils restaient en haut de la vue quand on regardait la victime.
+                Vector3 cible = PlaceSousTitres(tete);
+                float suivi = 1f - Mathf.Exp(-6f * Time.deltaTime);
+                bulle.position = bulleSuitLaTete ? Vector3.Lerp(bulle.position, cible, suivi) : cible;
+                bulleSuitLaTete = true;
             }
             else
             {
                 bulle.position = centre + Vector3.up * 0.3f;
+                bulleSuitLaTete = false;
             }
+        }
+
+        /// <summary>Où se placent les sous-titres du 911 quand le téléphone est à la poche ou à l'oreille :
+        /// à 0,6 m dans la direction du regard, 0,25 m sous le centre de la vue.</summary>
+        public static Vector3 PlaceSousTitres(Transform tete)
+        {
+            return tete.position + tete.forward * 0.6f - tete.up * 0.25f;
         }
 
         private bool EstUnAccessoire(Transform t)

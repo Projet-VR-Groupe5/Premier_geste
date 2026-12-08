@@ -25,7 +25,7 @@ namespace PremiersGestes.EditorTools
     /// puis range la scène en groupes clairs.
     /// On peut le relancer sans risque (par exemple quand les voix sont ajoutées) : il ne crée rien en double.
     /// </summary>
-    public static class InstallerGuidageMain
+    public static partial class InstallerGuidageMain
     {
         private const string CheminPanneauBilan = "Assets/_Project/Prefabs/Interface/PanneauBilan.prefab";
         private const string DossierVoix = "Assets/_Project/Audio/Voix";
@@ -83,6 +83,9 @@ namespace PremiersGestes.EditorTools
             InstallerGifle(scene, rapport);             // Option pour s'amuser : gifler la victime (bouton de la montre)
             InstallerMontreEtMains(scene, rapport);     // Montre connectée, gestes avec les vraies mains, électrodes bien visibles
             InstallerSolEtVictime(scene, rapport);      // Rester au sol en marchant ; la victime bouge sous le massage
+            InstallerFinAmbulance(scene, rapport);      // L'ambulance arrive en roulant et se gare à 5 m, puis l'évacuation (fichier InstallerGuidageMainFin.cs)
+            InstallerTeleportationMains(scene, rapport); // Sans manettes : se téléporter en pinçant (même fichier)
+            InstallerPorterDEA(scene, rapport);         // Aller chercher le DEA soi-même : poignée verte, cercle vert (même fichier)
             DegagerPanneaux(scene, rapport);            // Plus rien en travers du regard (après la vue : les consignes s'y placent)
 
             Undo.CollapseUndoOperations(groupe);
@@ -171,6 +174,17 @@ namespace PremiersGestes.EditorTools
                 Undo.RecordObject(bilan, "Caméra du bilan");
                 bilan.cameraJoueur = Camera.main.transform;
                 EditorUtility.SetDirty(bilan);
+            }
+
+            // Vidéo du 7 décembre : à 1,5 m et 35° sur le côté, le bilan apparaissait coupé, en haut à gauche.
+            // Presque droit devant (10°) et plus près (1,3 m).
+            if (!Mathf.Approximately(bilan.distance, 1.3f) || !Mathf.Approximately(bilan.decalageCote, 10f))
+            {
+                Undo.RecordObject(bilan, "Bilan droit devant");
+                bilan.distance = 1.3f;
+                bilan.decalageCote = 10f;
+                EditorUtility.SetDirty(bilan);
+                rapport.AppendLine("- Bilan : apparaît presque droit devant (10°), à 1,3 m.");
             }
         }
 
@@ -321,13 +335,40 @@ namespace PremiersGestes.EditorTools
         // (on voit qu'elle est au bon endroit avant de la lâcher)
         private static void ReglerEmplacementsElectrodes(Scene scene, StringBuilder rapport)
         {
-            int regles = 0;
+            int regles = 0, aplat = 0;
+            GameObject victime = TrouverParNom(scene, "Victime");
             foreach (string nom in new[] { "EmplacementDroite", "EmplacementGauche" })
             {
                 GameObject emplacement = TrouverParNom(scene, nom);
                 var socle = emplacement != null ? emplacement.GetComponent<UnityEngine.XR.Interaction.Toolkit.Interactors.XRSocketInteractor>() : null;
                 var zone = emplacement != null ? emplacement.GetComponent<SphereCollider>() : null;
                 if (socle == null || zone == null) continue;
+
+                // L'électrode posée à plat sur la poitrine (vidéo du 7 décembre : elle était posée sur la tranche).
+                // Le rond prend l'orientation de son parent (la victime couchée) : son « haut » était parallèle au sol.
+                // Une attache dont le haut est la normale de la poitrine (vers le ciel), juste au-dessus de la peau.
+                if (victime != null)
+                {
+                    Transform attache = emplacement.transform.Find("AttacheElectrode");
+                    if (attache == null)
+                    {
+                        attache = new GameObject("AttacheElectrode").transform;
+                        Undo.RegisterCreatedObjectUndo(attache.gameObject, "Attache de l'électrode");
+                        attache.SetParent(emplacement.transform, false);
+                    }
+                    Vector3 normale = victime.transform.forward; // Couchée sur le dos : son avant regarde le ciel
+                    Vector3 versPieds = Vector3.ProjectOnPlane(-victime.transform.up, normale);
+                    if (versPieds.sqrMagnitude < 1e-4f) versPieds = Vector3.ProjectOnPlane(Vector3.forward, normale);
+                    Undo.RecordObject(attache, "Électrode à plat");
+                    attache.SetPositionAndRotation(emplacement.transform.position + normale * 0.006f, Quaternion.LookRotation(versPieds.normalized, normale));
+                    if (socle.attachTransform != attache)
+                    {
+                        Undo.RecordObject(socle, "Électrode à plat");
+                        socle.attachTransform = attache;
+                        EditorUtility.SetDirty(socle);
+                    }
+                    aplat++;
+                }
                 if (zone.radius >= 0.14f && socle.hoverSocketSnapping) continue;
                 Undo.RecordObject(zone, "Zone de l'électrode");
                 zone.radius = 0.14f;
@@ -338,6 +379,7 @@ namespace PremiersGestes.EditorTools
                 regles++;
             }
             if (regles > 0) rapport.AppendLine($"- Électrodes : {regles} emplacement(s) agrandi(s) (14 cm), l'électrode s'aimante quand on l'approche.");
+            if (aplat > 0) rapport.AppendLine($"- Électrodes : posées à plat sur la poitrine ({aplat} attache(s) tournée(s) comme la peau).");
         }
 
         // --- 9. Zones des gestes placées sur le squelette de la victime ---
@@ -1406,12 +1448,21 @@ namespace PremiersGestes.EditorTools
                 GameObject panneau = TrouverParNom(scene, "PanneauRCR");
                 if (panneau == null) panneau = CreerObjet("PanneauRCR", null, Vector3.zero);
                 Undo.RecordObject(panneau.transform, "Placer le panneau de RCR");
-                // De l'autre côté de la victime et un peu plus haut : on le lit en levant les yeux,
-                // sans qu'il cache les mains (juste au-dessus de la poitrine, il était devant le visage)
+                // De l'autre côté de la victime, assez bas et assez près pour rester dans la vue quand on regarde
+                // ses mains (vidéo du 7 décembre : à 0,9 m et 0,8 m plus haut, il sortait du champ pendant le massage).
+                // Décalé vers les pieds : il ne cache pas le visage de la victime.
                 GameObject ancre = TrouverParNom(scene, "PresDeLaVictime");
                 Vector3 versJoueur = ancre != null ? Vector3.ProjectOnPlane(ancre.transform.position - point.transform.position, Vector3.up) : Vector3.zero;
+                Vector3 versPieds = Vector3.zero;
+                GameObject victimeRCR = TrouverParNom(scene, "Victime");
+                Animator corpsVictime = victimeRCR != null ? victimeRCR.GetComponentInChildren<Animator>(true) : null;
+                Transform teteVictime = corpsVictime != null && corpsVictime.isHuman ? corpsVictime.GetBoneTransform(HumanBodyBones.Head) : null;
+                if (teteVictime != null) versPieds = Vector3.ProjectOnPlane(point.transform.position - teteVictime.position, Vector3.up);
+                if (versPieds.sqrMagnitude > 0.0001f && versJoueur.sqrMagnitude > 0.0001f)
+                    versPieds = Vector3.ProjectOnPlane(versPieds, versJoueur.normalized); // Le long du corps seulement
                 panneau.transform.position = versJoueur.sqrMagnitude > 0.0001f
-                    ? point.transform.position - versJoueur.normalized * 0.9f + Vector3.up * 0.8f
+                    ? point.transform.position - versJoueur.normalized * 0.55f + Vector3.up * 0.4f
+                      + (versPieds.sqrMagnitude > 0.0001f ? versPieds.normalized * 0.3f : Vector3.zero)
                     : point.transform.position + Vector3.up * 0.55f;
                 Ajouter<FaceAuJoueur>(panneau);
                 var jauge = Ajouter<JaugeRCR>(panneau);
@@ -1439,7 +1490,7 @@ namespace PremiersGestes.EditorTools
                 dea.ecran = texte;
                 EditorUtility.SetDirty(dea);
             }
-            rapport.AppendLine("- Jauge et compteur de RCR au-dessus de la victime, écran du DEA qui donne ses instructions.");
+            rapport.AppendLine("- Jauge et compteur de RCR de l'autre côté de la victime (0,4 m au-dessus de la poitrine, visibles en regardant ses mains), écran du DEA qui donne ses instructions.");
         }
 
         private static TMPro.TMP_Text CreerTexte(Transform parent, string nom, Vector2 taille, float policeMax)
@@ -1699,6 +1750,58 @@ namespace PremiersGestes.EditorTools
             telephone.sousTitres = sousTitres;
             EditorUtility.SetDirty(telephone);
             rapport.AppendLine("- Sous-titres du 911 au-dessus du téléphone (le dialogue s'affiche même sans voix enregistrée).");
+            FondEtTexteSurTout(bulle, sousTitres.texte, rapport);
+        }
+
+        private const string DossierMateriauxInterface = "Assets/_Project/Materials/Interface";
+
+        // Vidéo du 7 décembre : les sous-titres jaunes, sans fond, étaient barrés par la ligne de la route.
+        // Un fond sombre semi-transparent derrière eux, et le texte comme le fond dessinés par-dessus le décor.
+        private static void FondEtTexteSurTout(GameObject bulle, TMPro.TMP_Text texte, StringBuilder rapport)
+        {
+            if (bulle == null || texte == null) return;
+            if (!AssetDatabase.IsValidFolder(DossierMateriauxInterface))
+                AssetDatabase.CreateFolder("Assets/_Project/Materials", "Interface");
+
+            string cheminFond = DossierMateriauxInterface + "/FondSousTitres.mat";
+            Material fond = AssetDatabase.LoadAssetAtPath<Material>(cheminFond);
+            Shader shaderFond = Shader.Find("PremiersGestes/FondSurTout");
+            if (fond == null && shaderFond != null)
+            {
+                fond = new Material(shaderFond);
+                fond.SetColor("_Color", new Color(0.05f, 0.06f, 0.08f, 0.78f));
+                AssetDatabase.CreateAsset(fond, cheminFond);
+            }
+            if (fond == null)
+            {
+                rapport.AppendLine("- ATTENTION : shader « PremiersGestes/FondSurTout » introuvable (Assets/_Project/Shaders) : sous-titres du 911 sans fond.");
+                return;
+            }
+
+            var cadre = Ajouter<FondTexte>(bulle);
+            Undo.RecordObject(cadre, "Fond des sous-titres");
+            cadre.texte = texte;
+            cadre.materiau = fond;
+            EditorUtility.SetDirty(cadre);
+
+            Shader surTout = Shader.Find("TextMeshPro/Distance Field Overlay");
+            if (surTout != null && texte.font != null && texte.font.material != null)
+            {
+                string cheminTexte = DossierMateriauxInterface + "/TexteSousTitresSurTout.mat";
+                Material materiauTexte = AssetDatabase.LoadAssetAtPath<Material>(cheminTexte);
+                if (materiauTexte == null)
+                {
+                    materiauTexte = new Material(texte.font.material) { shader = surTout };
+                    AssetDatabase.CreateAsset(materiauTexte, cheminTexte);
+                }
+                if (texte.fontSharedMaterial != materiauTexte)
+                {
+                    Undo.RecordObject(texte, "Texte par-dessus le décor");
+                    texte.fontSharedMaterial = materiauTexte;
+                    EditorUtility.SetDirty(texte);
+                }
+            }
+            rapport.AppendLine("- Sous-titres du 911 : fond sombre, dessinés par-dessus le décor, 0,25 m sous le centre du regard.");
         }
 
         // Petit écran de montre sur le poignet gauche : étape et chance de survie d'un coup d'œil
@@ -2157,8 +2260,9 @@ namespace PremiersGestes.EditorTools
         // --- 12. Le téléphone dans la poche du joueur ---
 
         private const string ConsigneAlerter =
-            "Sors ton téléphone de ta poche de poitrine (bouton de prise, ou pince avec le pouce et l'index) et appelle le 911. " +
-            "Envoie aussi un passant chercher le DEA : vise-le et appuie sur la gâchette, ou montre-le du doigt et pince.";
+            "Regarde ta montre et touche le bouton vert APPELER LE 911, puis écoute le répartiteur. " +
+            "Fais apporter le DEA : envoie un passant (vise-le et appuie sur la gâchette, ou montre-le du doigt et pince), " +
+            "ou va le prendre toi-même dans la borne verte, sous la flèche verte (poignée verte), et pose-le dans le cercle vert, à côté de la victime.";
 
         // Le joueur a son téléphone sur lui, comme dans la vraie vie : il le sort de sa poche pour appeler le 911
         private static void InstallerPocheTelephone(Scene scene, StringBuilder rapport)
@@ -2206,12 +2310,13 @@ namespace PremiersGestes.EditorTools
                 panneau.consignesParEtape[alerter] = ConsigneAlerter;
                 EditorUtility.SetDirty(panneau);
             }
-            rapport.AppendLine("- Téléphone dans la poche de poitrine du joueur : on le sort (grip) pour appeler le 911, il y retourne quand on le lâche (F9 dans Unity).");
+            rapport.AppendLine("- Téléphone dans la montre : bouton vert APPELER LE 911 à l'étape Alerter (F9 dans Unity) ; le téléphone de poche reste caché.");
         }
 
         // --- 16. Des panneaux dégagés : aucun en travers du regard ---
 
         private const float HauteurConsignes = 1.75f; // Milieu du panneau de consignes, au-dessus du trottoir
+        private const float DistanceConsignesDuMur = 1.6f; // Sur le trottoir, loin du mur du parc (à 0,6 m, il collait au mur)
 
         private static void DegagerPanneaux(Scene scene, StringBuilder rapport)
         {
@@ -2265,7 +2370,7 @@ namespace PremiersGestes.EditorTools
                 Transform support = racine.Find("SupportPanneau");
                 if (support == null) support = racine;
                 // Le panneau se lit face à son axe Z tourné vers l'arrière : il « regarde » à l'opposé du joueur
-                Vector3 cible = rue.Value.Bord(0.6f) - rue.Value.sens * 4.6f;
+                Vector3 cible = rue.Value.Bord(DistanceConsignesDuMur) - rue.Value.sens * 4.6f;
                 cible.y = rue.Value.sol + HauteurConsignes;
                 Quaternion rotationSupport = Quaternion.LookRotation(Vector3.ProjectOnPlane(cible - ancre.transform.position, Vector3.up).normalized);
                 // La racine du panneau est décalée de son support : on la place pour que le support tombe au bon endroit
@@ -2427,6 +2532,7 @@ namespace PremiersGestes.EditorTools
         // --- 19. Montre connectée au poignet gauche, gestes avec les vraies mains, électrodes bien visibles ---
 
         private const string ConsigneDEA =
+            "Pas encore de DEA ? Va le chercher à la borne verte (flèche verte), ou laisse le passant y aller. " +
             "Prends une électrode orange sur le DEA (bouton de prise sur le côté de la manette, ou pince avec le pouce et l'index) " +
             "et pose-la sur un rond vert de la poitrine. Pose la 2e, attends l'analyse, puis touche le bouton rouge.";
 
@@ -2921,6 +3027,9 @@ namespace PremiersGestes.EditorTools
                 .Where(o => o != null).ToArray();
             accident.badauds = new[] { badaud1, badaud2 }.Where(b => b != null).ToArray();
             accident.placesBadauds = placesBadauds.Take(accident.badauds.Length).ToArray();
+            // Les passants du parc sortent par le milieu du portail (vidéo du 7 décembre : ils traversaient la grille)
+            accident.entreePortail = PointRue(scene, "PortailCoteParc", rue.portail - rue.dehors * 1.2f, Quaternion.LookRotation(rue.dehors), rue.sol);
+            accident.sortiePortail = PointRue(scene, "PortailCoteRue", rue.portail + rue.dehors * 0.9f, Quaternion.LookRotation(rue.dehors), rue.sol);
             EditorUtility.SetDirty(accident);
 
             // L'ambulance se gare sur l'autre voie, un peu plus loin ; l'ambulancier en descend par l'arrière et contourne la victime
@@ -3362,10 +3471,19 @@ namespace PremiersGestes.EditorTools
             {
                 Undo.RecordObject(passant, "Passant : chemin vers la borne");
                 passant.borne = devant;
-                passant.cheminAller = Detour(passant.personnage.transform.position, devant.position, corps);
-                passant.cheminRetour = Detour(devant.position, passant.pointDepot.position, corps);
+                Vector3 attente = passant.personnage.transform.position;
+                // Entre la rue et le parc, il passe par le milieu du portail (plus à travers la grille)
+                Vector3[] portailAller = ParLePortail(scene, attente, devant.position);
+                Vector3[] portailRetour = ParLePortail(scene, devant.position, passant.pointDepot.position);
+                passant.cheminAller = portailAller.Length == 2
+                    ? Detour(attente, portailAller[0], corps).Concat(portailAller).ToArray()
+                    : Detour(attente, devant.position, corps);
+                passant.cheminRetour = portailRetour.Length == 2
+                    ? portailRetour.Concat(Detour(portailRetour[1], passant.pointDepot.position, corps)).ToArray()
+                    : Detour(devant.position, passant.pointDepot.position, corps);
                 EditorUtility.SetDirty(passant);
-                rapport.AppendLine($"- Passant : il court jusqu'à la borne ({passant.cheminAller.Length + passant.cheminRetour.Length} détour(s) pour ne pas passer sur la victime).");
+                rapport.AppendLine($"- Passant : il court jusqu'à la borne {(portailAller.Length + portailRetour.Length > 0 ? "en passant par le milieu du portail" : "tout droit")} " +
+                                   $"({passant.cheminAller.Length + passant.cheminRetour.Length} point(s) de passage, sans marcher sur la victime).");
             }
 
             // L'ambulancier arrive par l'entrée du parc (à côté de la borne), lui aussi en contournant la victime
@@ -3467,6 +3585,20 @@ namespace PremiersGestes.EditorTools
             if (materiau.HasProperty("_Smoothness")) materiau.SetFloat("_Smoothness", 0.35f);
             AssetDatabase.CreateAsset(materiau, chemin);
             return materiau;
+        }
+
+        // Le passage du portail : côté rue (90 cm devant), puis côté parc (1,2 m derrière), si on va de la rue au parc ;
+        // l'inverse si on va du parc à la rue ; rien si les deux points sont du même côté du mur
+        private static Vector3[] ParLePortail(Scene scene, Vector3 depuis, Vector3 vers)
+        {
+            Rue? trouvee = TrouverRue(scene);
+            if (trouvee == null) return new Vector3[0];
+            Rue rue = trouvee.Value;
+            Vector3 rueCote = rue.portail + rue.dehors * 0.9f, parcCote = rue.portail - rue.dehors * 1.2f;
+            float a = Vector3.Dot(depuis - rue.portail, rue.dehors), b = Vector3.Dot(vers - rue.portail, rue.dehors);
+            if (a > 0f && b < 0f) return new[] { rueCote, parcCote };
+            if (a < 0f && b > 0f) return new[] { parcCote, rueCote };
+            return new Vector3[0];
         }
 
         // Le chemin d'un personnage sans marcher sur la victime : tout droit si possible,

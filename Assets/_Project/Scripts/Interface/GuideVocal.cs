@@ -20,6 +20,9 @@ namespace PremiersGestes.Interface
                  "Rempli automatiquement par le menu « Premiers Gestes → Installer le guidage dans Main ».")]
         public AudioClip[] voixParEtape = new AudioClip[7];
 
+        [Tooltip("Voix du bilan, à la toute fin (dans l'ambulance) : 08_Bilan. Vide = pas de voix à ce moment-là.")]
+        public AudioClip voixBilan;
+
         [Tooltip("Petite pause avant de parler (en secondes), pour ne pas couper le son du bouton ou de l'action.")]
         [Range(0f, 2f)]
         public float delaiAvantVoix = 0.4f;
@@ -54,6 +57,7 @@ namespace PremiersGestes.Interface
             if (voixParEtape != null)
                 foreach (AudioClip clip in voixParEtape)
                     if (clip != null && clip.loadState == AudioDataLoadState.Unloaded) clip.LoadAudioData();
+            if (voixBilan != null && voixBilan.loadState == AudioDataLoadState.Unloaded) voixBilan.LoadAudioData();
         }
 
         private void OnDisable()
@@ -77,6 +81,14 @@ namespace PremiersGestes.Interface
         {
             if (ScenarioManager.Instance != null)
                 JouerEtape(ScenarioManager.Instance.CurrentStep);
+        }
+
+        /// <summary>La voix du bilan, à la toute fin (le joueur est monté dans l'ambulance).</summary>
+        public void JouerBilan()
+        {
+            if (source == null) return;
+            Arreter();
+            if (voixBilan != null && isActiveAndEnabled) voix = StartCoroutine(Jouer(voixBilan, ScenarioStepId.End));
         }
 
         /// <summary>Coupe la voix (par exemple quand le répartiteur du 911 parle).</summary>

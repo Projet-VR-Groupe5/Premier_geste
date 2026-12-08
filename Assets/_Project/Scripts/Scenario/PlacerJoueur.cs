@@ -36,6 +36,9 @@ namespace PremiersGestes.Scenario
         private CanvasGroup voile;
         private Coroutine deplacement;
 
+        /// <summary>Un fondu au noir est en cours (le joueur change de place).</summary>
+        public bool EnDeplacement => deplacement != null;
+
         private void Awake()
         {
             if (origine == null) origine = FindAnyObjectByType<XROrigin>();
@@ -82,18 +85,27 @@ namespace PremiersGestes.Scenario
             Aller(pointVictime.position, regard);
         }
 
-        private void Aller(Vector3 sol, Vector3 regard)
+        /// <summary>
+        /// Fondu au noir, le joueur est placé (pieds au point « sol », regard vers « regard »), puis l'image revient.
+        /// <paramref name="dansLeNoir"/> (facultatif) : ce qu'on change pendant que l'écran est noir ;
+        /// <paramref name="pause"/> : combien de temps l'écran reste noir (en secondes).
+        /// </summary>
+        public void Aller(Vector3 sol, Vector3 regard, System.Action dansLeNoir = null, float pause = 0f)
         {
             if (origine == null) return;
             if (deplacement != null) StopCoroutine(deplacement);
-            deplacement = isActiveAndEnabled && dureeFondu > 0f ? StartCoroutine(AvecFondu(sol, regard)) : null;
-            if (deplacement == null) Placer(sol, regard);
+            deplacement = isActiveAndEnabled && dureeFondu > 0f ? StartCoroutine(AvecFondu(sol, regard, dansLeNoir, pause)) : null;
+            if (deplacement != null) return;
+            dansLeNoir?.Invoke();
+            Placer(sol, regard);
         }
 
-        private IEnumerator AvecFondu(Vector3 sol, Vector3 regard)
+        private IEnumerator AvecFondu(Vector3 sol, Vector3 regard, System.Action dansLeNoir, float pause)
         {
             yield return Fondu(1f);
+            dansLeNoir?.Invoke();
             Placer(sol, regard);
+            if (pause > 0f) yield return new WaitForSecondsRealtime(pause);
             yield return null; // Une image dans le noir à la nouvelle place
             yield return Fondu(0f);
             deplacement = null;

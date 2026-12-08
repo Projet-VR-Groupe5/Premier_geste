@@ -54,8 +54,19 @@ namespace PremiersGestes.Interactions
         [Tooltip("Le rond vert visé grossit quand l'électrode tenue est assez près : on sait qu'on peut lâcher.")]
         public float grossissementCible = 1.8f;
 
+        [Tooltip("Ce qui déplace le DEA : les électrodes ne se prennent que quand il est posé à côté de la victime.")]
+        public ApporterDEA apporter;
+
         /// <summary>Le rond vert où ira l'électrode tenue si on la lâche maintenant (ou null).</summary>
         public XRSocketInteractor Cible { get; private set; }
+
+        /// <summary>
+        /// Le DEA est posé à côté de la victime : on peut prendre ses électrodes.
+        /// (Encore dans sa borne, ou porté par le joueur : non, il faut d'abord l'apporter.)
+        /// </summary>
+        public bool PeutServir => apporter == null || apporter.ACoteDeLaVictime;
+
+        private bool peutServirAvant = true;
 
         private bool pret;
         private Coroutine analyse;
@@ -100,6 +111,7 @@ namespace PremiersGestes.Interactions
 
         private void Awake()
         {
+            if (apporter == null) apporter = FindAnyObjectByType<ApporterDEA>();
             ChercherElectrodes();
             if (emplacements == null) return;
             foreach (XRSocketInteractor emplacement in emplacements)
@@ -205,8 +217,24 @@ namespace PremiersGestes.Interactions
         private void Update()
         {
             bool etapeDEA = ScenarioManager.Instance != null && ScenarioManager.Instance.CurrentStep == ScenarioStepId.Aed;
-            Pulser(etapeDEA && !ModeJeu.EstExamen && !pret && analyse == null);
+            bool peutServir = PeutServir;
+            if (peutServir != peutServirAvant)
+            {
+                peutServirAvant = peutServir;
+                dernierNombrePosees = -1; // L'écran se remet à jour
+            }
+            // Loin de la victime (dans sa borne, porté) : on ne peut pas prendre ses électrodes, ni avec la main ni avec la manette.
+            // Vérifié à chaque image : une électrode encore sur la poitrine quand le DEA est rangé (retour à l'accueil) est lâchée plus tard.
+            foreach (XRGrabInteractable electrode in Electrodes)
+                if (electrode != null && !electrode.isSelected && electrode.enabled != peutServir) electrode.enabled = peutServir;
+            Pulser(etapeDEA && peutServir && !ModeJeu.EstExamen && !pret && analyse == null);
             if (!etapeDEA) return;
+            if (!peutServir)
+            {
+                if (dernierNombrePosees != -2) Ecrire("Apporte-moi à côté\nde la victime\n(cercle vert)");
+                dernierNombrePosees = -2;
+                return;
+            }
 
             // Test sans casque : F10 = poser les 2 électrodes, puis (analyse finie) donner le choc
             if (Keyboard.current != null && Keyboard.current.f10Key.wasPressedThisFrame)
@@ -388,7 +416,8 @@ namespace PremiersGestes.Interactions
             if (hautParleur != null) hautParleur.Stop();
 
             ScenarioStepId etape = ScenarioManager.Instance != null ? ScenarioManager.Instance.CurrentStep : ScenarioStepId.Welcome;
-            Ecrire(etape == ScenarioStepId.Aed ? "DEA allumé\nPrends une électrode orange\net pose-la sur un rond vert"
+            Ecrire(etape == ScenarioStepId.Aed && !PeutServir ? "Apporte-moi à côté\nde la victime\n(cercle vert)"
+                 : etape == ScenarioStepId.Aed ? "DEA allumé\nPrends une électrode orange\net pose-la sur un rond vert"
                  : etape == ScenarioStepId.End ? "Choc délivré\nLes secours arrivent"
                  : "");
         }

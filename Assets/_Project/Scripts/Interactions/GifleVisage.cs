@@ -14,28 +14,32 @@ namespace PremiersGestes.Interactions
     /// et un témoin réagit en rappelant le bon geste (dans la vraie vie, on ne gifle jamais une victime :
     /// on lui tape sur les épaules et on lui parle fort).
     /// - Seulement quand la victime est au sol et qu'on s'occupe d'elle (de Vérifier à DEA), en mode Guidé.
+    /// - Toujours désactivée au lancement du jeu (l'option n'est plus gardée d'une partie à l'autre).
+    /// - Pas de gifle quand le joueur se sert de sa montre (écran ouvert, ou doigt sur la montre) :
+    ///   l'index qui touche l'écran près du visage de la victime comptait comme une gifle (vidéo du 7 décembre).
     /// - Ne valide aucune étape et ne casse rien ; le bilan compte les gifles.
     /// </summary>
     public class GifleVisage : MonoBehaviour
     {
-        private const string Cle = "PremiersGestes.Gifles";
-        private static bool? activee;
+        private const string AncienneCle = "PremiersGestes.Gifles"; // Avant : l'option était gardée d'une partie à l'autre
 
-        /// <summary>L'option choisie sur la montre (gardée d'une partie à l'autre). Désactivée au départ.</summary>
-        public static bool Activee
+        /// <summary>L'option choisie sur la montre. Toujours NON au lancement du jeu.</summary>
+        public static bool Activee { get; set; }
+
+        // À chaque lancement (même sans rechargement des scripts dans Unity) : l'option revient à NON
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void RemettreANon()
         {
-            get
+            Activee = false;
+            if (PlayerPrefs.HasKey(AncienneCle))
             {
-                if (!activee.HasValue) activee = PlayerPrefs.GetInt(Cle, 0) == 1;
-                return activee.Value;
-            }
-            set
-            {
-                activee = value;
-                PlayerPrefs.SetInt(Cle, value ? 1 : 0);
+                PlayerPrefs.DeleteKey(AncienneCle);
                 PlayerPrefs.Save();
             }
         }
+
+        [Tooltip("Une main à moins de cette distance de la montre (ou de son écran) s'en sert : elle ne gifle pas (m).")]
+        public float distanceMontre = 0.15f;
 
         [Header("Victime")]
         [Tooltip("L'os de la tête de la victime.")]
@@ -87,6 +91,7 @@ namespace PremiersGestes.Interactions
         private ScenarioStepId? derniereEtape;
 
         private Animator animateur;
+        private MontreConnectee montre;
         private Quaternion repos;
         private float debutSecousse = -10f;
         private float sensSecousse = 1f;
@@ -144,7 +149,7 @@ namespace PremiersGestes.Interactions
                     continue;
                 }
                 Vector3 position = main.position;
-                if (suivie[i] && Vector3.Distance(position, visage) <= rayon)
+                if (suivie[i] && Vector3.Distance(position, visage) <= rayon && !SeSertDeLaMontre(position))
                 {
                     Vector3 vitesse = (position - avant[i]) / dt;
                     float v = vitesse.magnitude;
@@ -153,6 +158,20 @@ namespace PremiersGestes.Interactions
                 avant[i] = position;
                 suivie[i] = true;
             }
+        }
+
+        /// <summary>
+        /// Le joueur se sert de sa montre : son écran est ouvert, ou cette main est tout près de la montre ou de son écran
+        /// (l'index qui touche un bouton). Elle ne compte alors pas comme une gifle.
+        /// </summary>
+        public bool SeSertDeLaMontre(Vector3 main)
+        {
+            if (montre == null) montre = FindAnyObjectByType<MontreConnectee>();
+            if (montre == null) return false;
+            if (montre.Ouverte) return true;
+            Transform visuel = montre.Visuel, ecran = montre.Ecran;
+            if (visuel != null && visuel.gameObject.activeInHierarchy && Vector3.Distance(main, visuel.position) < distanceMontre) return true;
+            return ecran != null && ecran.gameObject.activeInHierarchy && Vector3.Distance(main, ecran.position) < distanceMontre + 0.1f;
         }
 
         /// <summary>
