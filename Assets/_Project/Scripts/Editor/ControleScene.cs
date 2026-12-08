@@ -134,7 +134,7 @@ namespace PremiersGestes.EditorTools
 
             r.AppendLine("\n[Gestes]");
             Transform ancre = Nom(scene, "PresDeLaVictime")?.transform;
-            foreach (string nom in new[] { "Epaule", "PointCompression", "EmplacementDroite", "EmplacementGauche", "BoutonChoc", "Electrode_1", "Electrode_2", "PositionDEA", "PresDeLaVictime", "PanneauRCR", "Danger_1", "Danger_2", "Danger_3", "Ambulancier", "DepartAmbulancier", "ArriveeAmbulancier", "BorneDEA", "StationDEA", "DevantStationDEA", "DepotDEA", "EcranMontre", "BulleTelephone" })
+            foreach (string nom in new[] { "Epaule", "PointCompression", "EmplacementDroite", "EmplacementGauche", "BoutonChoc", "Electrode_1", "Electrode_2", "PositionDEA", "PresDeLaVictime", "PanneauRCR", "Danger_1", "Danger_2", "Danger_3", "Ambulancier", "DepartAmbulancier", "ArriveeAmbulancier", "BorneDEA", "StationDEA", "DevantStationDEA", "DepotDEA", "PoigneeDEA", "CercleDEA", "EcranMontre", "BulleTelephone" })
             {
                 GameObject g = Nom(scene, nom);
                 if (g == null) { r.AppendLine($"- {nom} : INTROUVABLE"); continue; }

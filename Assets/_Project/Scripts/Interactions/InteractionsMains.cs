@@ -12,6 +12,7 @@ namespace PremiersGestes.Interactions
     /// - Vérifier : toucher l'épaule de la victime avec la main (aussi avec une manette, sans bouton).
     /// - Alerter : pincer le téléphone (pouce + index) pour le sortir de la poche et appeler le 911 ;
     ///   montrer un passant du doigt et pincer pour l'envoyer chercher le DEA.
+    /// - Aller chercher le DEA soi-même : pincer sa poignée verte dans la borne, le porter, le lâcher dans le cercle vert (PorterDEA).
     /// - DEA : pincer une électrode orange, la lâcher sur un rond vert ; toucher le bouton rouge pour le choc.
     /// (La RCR avec les vraies mains est gérée par CompteurCompressions.)
     /// </summary>
@@ -53,6 +54,14 @@ namespace PremiersGestes.Interactions
         /// <summary>Ce que tient une main (le téléphone, une électrode) ou null.</summary>
         public Component Tenu(int cote) => tenus[Mathf.Clamp(cote, 0, 1)];
 
+        private readonly bool[] pinceUtilisee = new bool[2];
+
+        /// <summary>
+        /// Le pincement en cours a servi à quelque chose (attraper un objet, désigner un passant) :
+        /// il ne doit pas aussi téléporter le joueur (TeleportationMains).
+        /// </summary>
+        public bool PinceUtilisee(int cote) => pinceUtilisee[Mathf.Clamp(cote, 0, 1)];
+
         private void Awake()
         {
             if (mains == null) mains = FindAnyObjectByType<MainsJoueur>();
@@ -74,10 +83,15 @@ namespace PremiersGestes.Interactions
             for (int i = 0; i < 2; i++) Lacher(i, false);
         }
 
-        // Changement d'étape : les mains ne gardent rien (le téléphone retourne dans la poche)
+        // Changement d'étape : les mains ne gardent rien (le téléphone retourne dans la poche),
+        // sauf le DEA qu'on porte (l'appel peut se terminer pendant qu'on va le chercher)
         private void OnStepChanged(ScenarioStepId step)
         {
-            for (int i = 0; i < 2; i++) Lacher(i, false);
+            for (int i = 0; i < 2; i++)
+            {
+                if (step != ScenarioStepId.Welcome && tenus[i] is Poignee poignee && poignee.garderEntreEtapes && poignee.Active) continue;
+                Lacher(i, false);
+            }
         }
 
         private void Update()
@@ -99,7 +113,12 @@ namespace PremiersGestes.Interactions
                 Toucher(etape, main.boutIndex);
                 Toucher(etape, main.paume);
 
-                if (main.pinceCommence) Prendre(i, etape, main);
+                if (main.pinceCommence)
+                {
+                    pinceUtilisee[i] = false;
+                    Prendre(i, etape, main);
+                    if (tenus[i] != null) pinceUtilisee[i] = true;
+                }
                 if (tenus[i] != null)
                 {
                     if (main.pince)
@@ -180,8 +199,8 @@ namespace PremiersGestes.Interactions
                 return;
             }
 
-            // Une électrode, à l'étape DEA
-            if (etape == ScenarioStepId.Aed && dea != null)
+            // Une électrode, à l'étape DEA (le DEA doit être à côté de la victime)
+            if (etape == ScenarioStepId.Aed && dea != null && dea.PeutServir)
             {
                 XRGrabInteractable meilleure = null;
                 float plusPres = distancePrise;
@@ -205,6 +224,21 @@ namespace PremiersGestes.Interactions
                 }
             }
 
+            // Une poignée verte : le DEA dans sa borne (de près) ; à la fin, les jambes du patient, puis la barre de la civière
+            // (de près, ou montrée du doigt)
+            if (Poignee.Actives.Count > 0)
+            {
+                Poignee poignee = PoigneeProche(point);
+                if (poignee == null) poignee = PoigneeMontree(main);
+                if (poignee != null)
+                {
+                    tenus[cote] = poignee;
+                    Porter(cote, main);
+                    Retour(0.5f);
+                    return;
+                }
+            }
+
             // Un passant montré du doigt, à l'étape Alerter (ou plus tard s'il n'a pas encore été envoyé)
             if (etape >= ScenarioStepId.CallForHelp && etape <= ScenarioStepId.Aed)
             {
@@ -212,12 +246,45 @@ namespace PremiersGestes.Interactions
                 if (passant != null && passant.passant != null && !passant.passant.AEteEnvoye)
                 {
                     passant.Designer();
+                    pinceUtilisee[cote] = true;
                     Retour(0.6f);
                 }
             }
         }
 
         private bool EstTenue(Component objet) => tenus[0] == objet || tenus[1] == objet;
+
+        // La poignée verte la plus proche de la main (pincée dessus)
+        private Poignee PoigneeProche(Vector3 point)
+        {
+            Poignee meilleure = null;
+            float plusPres = distancePrise + 0.05f;
+            foreach (Poignee poignee in Poignee.Actives)
+            {
+                if (poignee == null) continue;
+                float d = Vector3.Distance(point, poignee.PointLePlusProche(point));
+                if (d > plusPres) continue;
+                plusPres = d;
+                meilleure = poignee;
+            }
+            return meilleure;
+        }
+
+        // Une poignée verte montrée du doigt (comme le passant) : on l'attrape de loin, sans se pencher
+        private Poignee PoigneeMontree(MainsJoueur.EtatMain main)
+        {
+            RaycastHit[] touches = Physics.SphereCastAll(main.baseIndex, 0.1f, main.DirectionIndex, Mathf.Min(porteeDoigt, 8f), ~0, QueryTriggerInteraction.Collide);
+            Poignee meilleure = null;
+            float plusPres = float.MaxValue;
+            foreach (RaycastHit touche in touches)
+            {
+                Poignee poignee = touche.collider.GetComponentInParent<Poignee>();
+                if (poignee == null || !poignee.Active || !poignee.prendreDeLoin || touche.distance >= plusPres) continue;
+                plusPres = touche.distance;
+                meilleure = poignee;
+            }
+            return meilleure;
+        }
 
         // Le doigt montre-t-il un passant ? Un rayon part de la base de l'index, dans la direction du doigt
         private DesignerPassant PassantMontre(MainsJoueur.EtatMain main)
@@ -250,6 +317,13 @@ namespace PremiersGestes.Interactions
                 return;
             }
 
+            if (tenu is Poignee poignee)
+            {
+                if (!poignee.Active) { tenus[cote] = null; return; } // Éteinte (le patient est posé, la civière arrivée) : la main la lâche
+                poignee.TenirALaMain(cote, point);
+                return;
+            }
+
             if (tenu is XRGrabInteractable electrode)
             {
                 // Une électrode approchée d'un rond vert peut y être attrapée toute seule : elle est alors posée
@@ -273,6 +347,12 @@ namespace PremiersGestes.Interactions
             if (tenu is TelephonePoche poche)
             {
                 poche.LacherDeLaMain();
+                return;
+            }
+
+            if (tenu is Poignee poignee)
+            {
+                poignee.LacherDeLaMain(cote);
                 return;
             }
 

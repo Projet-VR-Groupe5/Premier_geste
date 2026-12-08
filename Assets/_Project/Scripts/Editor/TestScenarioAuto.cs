@@ -44,7 +44,8 @@ namespace PremiersGestes.EditorTools
         private static string precision; // Ce qui a coincé à la dernière vérification (écrit dans le rapport en cas d'échec)
 
         // Positions de départ, pour vérifier la remise à zéro
-        private static Vector3 departDEA, departPassant, departJoueur, ecranAvant;
+        private static Vector3 departDEA, departPassant, departJoueur, ecranAvant, ambulanceAvant, joueurAvantCiviere, joueurAvantSaut, joueurAvantGauche;
+        private static float vueAvantAssis;
 
         // Option gifles : le choix du joueur est remis comme avant à la fin du test
         private static bool giflesAvant, teteBougee;
@@ -312,6 +313,18 @@ namespace PremiersGestes.EditorTools
                 var m = Composant<MontreConnectee>();
                 return m.Ouverte && m.SurLaVraieMain && Vector3.Distance(m.Ecran.position, ecranAvant) < 0.002f;
             }, 2f);
+            // Vidéo du 7 décembre : main gauche perdue un instant, la montre flottait toute seule
+            Ajouter("Montre : main gauche perdue un instant, le boîtier se cache (pas de montre qui flotte toute seule)", () => Composant<MainsJoueur>().SimulerPerte(0), () =>
+            {
+                var m = Composant<MontreConnectee>();
+                precision = $"boîtier caché {m.BoitierCache}, portée {m.Portee}, ouverte {m.Ouverte}";
+                return (float)EditorApplication.timeSinceStartup - debut > 0.1f && m.BoitierCache && m.Portee;
+            }, 2f);
+            Ajouter("Montre : la main gauche revient, le boîtier réapparaît", () => RegarderLaMontre(true), () =>
+            {
+                var m = Composant<MontreConnectee>();
+                return !m.BoitierCache && m.Ouverte && m.SurLaVraieMain;
+            }, 3f);
             Ajouter("Photo en jeu : la montre ouverte, page À FAIRE (Logs/Controle/21_montre_a_faire.png)", null, () => PhotoDeLaMontre("21_montre_a_faire"));
             Ajouter("Montre : à l'accueil, la page À FAIRE dit d'aller dans MENU", null, () =>
             {
@@ -350,10 +363,30 @@ namespace PremiersGestes.EditorTools
                 precision = $"dernier bouton touché : « {m.DernierBoutonTouche} », gifles {GifleVisage.Activee}";
                 return GifleVisage.Activee && m.DernierBoutonTouche == "BoutonGifles";
             }, 2f);
+            Ajouter("Gifles : un doigt qui tape sur l'écran ouvert de la montre ne compte pas comme une gifle", null, () =>
+            {
+                var g = Composant<GifleVisage>();
+                var m = Composant<MontreConnectee>();
+                if (g == null || m == null) { precision = "GifleVisage ou montre introuvable"; return false; }
+                // Règle voulue : tant que l'écran est ouvert, le joueur se sert de sa montre et aucune main ne gifle
+                bool surLEcran = g.SeSertDeLaMontre(m.Ecran.position);
+                bool loin = g.SeSertDeLaMontre(m.Ecran.position + Vector3.up * 1f);
+                precision = $"montre ouverte {m.Ouverte}, doigt sur l'écran ignoré {surLEcran}, main à 1 m ignorée {loin}";
+                return m.Ouverte && surLEcran && loin;
+            });
             Ajouter("Montre : un doigt qui glisse derrière l'écran (jusqu'à COMMENCER) ne presse rien", () => DoigtSurLaMontre("BoutonCommencer", -0.012f), () =>
                 (float)EditorApplication.timeSinceStartup - debut > 0.5f && A(ScenarioStepId.Welcome) && Composant<MontreConnectee>().DernierBoutonTouche == "BoutonGifles", 2f);
             Ajouter("Montre : GIFLES remis à NON, le doigt droit s'en va", () => { Appuyer("BoutonGifles"); Composant<MainsJoueur>().ArreterSimulation(1); }, () => !GifleVisage.Activee);
             Ajouter("Montre : baisser le poignet referme l'écran", () => RegarderLaMontre(false), () => !Composant<MontreConnectee>().Ouverte, 3f);
+            Ajouter("Gifles : montre fermée, une main loin de la montre peut de nouveau gifler", null, () =>
+            {
+                var g = Composant<GifleVisage>();
+                var m = Composant<MontreConnectee>();
+                if (g == null || m == null) { precision = "GifleVisage ou montre introuvable"; return false; }
+                bool loin = g.SeSertDeLaMontre(m.Ecran.position + Vector3.up * 1f);
+                precision = $"montre ouverte {m.Ouverte}, main à 1 m ignorée {loin}";
+                return !m.Ouverte && !loin;
+            });
 
             Ajouter("Accueil : le piéton est debout près du portail, la voiture attend au loin", null, () =>
             {
@@ -448,6 +481,25 @@ namespace PremiersGestes.EditorTools
                     if (Vector3.Distance(Plat(a.badauds[i].transform.position), Plat(a.placesBadauds[i].position)) > 0.3f) return false;
                 return true;
             }, 15f);
+            // Vidéo du 7 décembre : des personnages traversaient la grille et les battants du portail
+            Ajouter("Portail : les chemins entre le parc et la rue passent par le milieu du portail (passants, passant du DEA)", null, () =>
+            {
+                var acc = Composant<AccidentVoiture>();
+                var p = Composant<PassantDEA>();
+                if (acc == null || acc.entreePortail == null || acc.sortiePortail == null) { precision = "points du portail absents (relancer l'installateur)"; return false; }
+                Vector3 dehors = Plat(acc.sortiePortail.position - acc.entreePortail.position).normalized;
+                Vector3 milieu = (acc.entreePortail.position + acc.sortiePortail.position) * 0.5f;
+                float Cote(Vector3 q) => Vector3.Dot(q - milieu, dehors);
+                bool ParLePortail(Vector3 depuis, Vector3 vers, Vector3[] chemin) =>
+                    Cote(depuis) * Cote(vers) > 0f || (chemin != null && Array.Exists(chemin, q => Vector3.Distance(Plat(q), Plat(milieu)) < 1.6f));
+                Vector3 parc = milieu - dehors * 4f, rue = milieu + dehors * 4f;
+                bool badauds = ParLePortail(parc, rue, acc.Chemin(parc, rue)) && ParLePortail(rue, parc, acc.Chemin(rue, parc));
+                bool passant = p != null && p.personnage != null && p.borne != null && p.pointDepot != null
+                               && ParLePortail(p.personnage.transform.position, p.borne.position, p.cheminAller)
+                               && ParLePortail(p.borne.position, p.pointDepot.position, p.cheminRetour);
+                precision = $"passants {(badauds ? "par le portail" : "à travers la grille")}, passant du DEA {(passant ? "par le portail" : "à travers la grille")}";
+                return badauds && passant;
+            });
             Ajouter("Accident : la conductrice coupe le moteur (plus de bruit de fond)", null, () =>
             {
                 var a = Composant<AccidentVoiture>();
@@ -498,50 +550,58 @@ namespace PremiersGestes.EditorTools
             Ajouter("Alerter : le passant propose son aide", null, () => { var p = Composant<PassantDEA>(); return p != null && p.bulle != null && p.bulle.texte != null && p.bulle.texte.gameObject.activeInHierarchy; }, 2f, true);
             Ajouter("Alerter : montrer le passant du doigt et pincer → il court chercher le DEA et revient", () => MontrerLePassant(), () => Composant<PassantDEA>().Actuel == PassantDEA.Etat.Livre, 45f);
             Ajouter("Alerter : le DEA est posé à côté de la victime", () => Composant<MainsJoueur>().ArreterSimulations(), () => DEAProcheDeSaPlace(), 2f);
-            Ajouter("Alerter : le téléphone apparaît dans la poche de poitrine du joueur (à droite, sous les yeux)", null, () => TelephoneEnPoche() && Composant<TelephonePoche>().Visible, 2f);
-            Ajouter("Alerter : la main droite sort le téléphone de la poche → l'appel au 911 commence", () =>
+            Ajouter("Alerter : après avoir posé le DEA, le passant s'écarte (il ne gêne plus la tête du joueur penché)", null, () =>
             {
-                var grab = Composant<TelephoneAppel>().GetComponent<UnityEngine.XR.Interaction.Toolkit.Interactables.XRGrabInteractable>();
-                MainDroite().StartManualInteraction((UnityEngine.XR.Interaction.Toolkit.Interactables.IXRSelectInteractable)grab);
-            }, () =>
-            {
-                var t = Composant<TelephoneAppel>();
-                var grab = t.GetComponent<UnityEngine.XR.Interaction.Toolkit.Interactables.XRGrabInteractable>();
-                return grab.isSelected && t.sousTitres != null && t.sousTitres.texte != null && t.sousTitres.texte.gameObject.activeInHierarchy && t.sousTitres.texte.text.Contains("9-1-1");
-            }, 3f);
-            Ajouter("Alerter : on lâche le téléphone (manette), il retourne dans la poche, l'appel continue", () => MainDroite().EndManualInteraction(), () => TelephoneEnPoche() && Composant<TelephoneAppel>().AppelEnCours, 2f);
-            Ajouter("Alerter : la vraie main droite pince le téléphone dans la poche → il vient dans la main, le repère bleu disparaît", () =>
-            {
-                Composant<MainsJoueur>().SimulerPince(1, Composant<TelephonePoche>().Centre, true);
-            }, () =>
+                var p = Composant<PassantDEA>();
+                float reste = p.ARecule ? Vector3.Distance(Plat(p.personnage.transform.position), Plat(p.PlaceEcartee)) : -1f;
+                float depot = Vector3.Distance(Plat(p.personnage.transform.position), Plat(p.pointDepot.position));
+                precision = $"s'écarte {p.ARecule}, à {depot:0.00} m du point de dépôt, reste {reste:0.00} m à faire, trop près de la tête {p.TropPresDeLaTete()}";
+                return p.ARecule && !p.personnage.IsWalking && reste < 0.3f && depot > 0.8f && !p.TropPresDeLaTete();
+            }, 6f);
+            // Le téléphone est dans la montre : bouton vert APPELER LE 911, le répartiteur parle et ses phrases s'affichent sur l'écran
+            Ajouter("Alerter : le téléphone de poche reste caché (le téléphone est dans la montre)", null, () =>
             {
                 var p = Composant<TelephonePoche>();
-                var t = Composant<TelephoneAppel>();
-                Transform repere = p.transform.Find("Repere");
-                Renderer[] rendus = repere != null ? repere.GetComponentsInChildren<Renderer>(true) : new Renderer[0];
-                bool repereCache = Array.TrueForAll(rendus, r => !r.enabled);
-                precision = $"tenu {p.TenuALaMain}, en main {p.EnMain}, appel {t.AppelEnCours}, repère caché {repereCache} ("
-                            + string.Join(", ", Array.ConvertAll(rendus, r => $"{r.name} allumé {r.enabled}, actif {r.gameObject.activeInHierarchy}")) + ")";
-                return p.TenuALaMain && t.AppelEnCours && repereCache;
-            }, 3f);
-            Ajouter("Alerter : la main approche le téléphone du visage, il suit, écran vers les yeux", () =>
-            {
-                Camera cam = Camera.main;
-                Composant<MainsJoueur>().SimulerPince(1, cam.transform.position + cam.transform.forward * 0.3f - Vector3.up * 0.1f, true);
-            }, () =>
-            {
-                var p = Composant<TelephonePoche>();
-                Camera cam = Camera.main;
-                Vector3 cible = cam.transform.position + cam.transform.forward * 0.3f - Vector3.up * 0.1f;
-                float ecart = Vector3.Distance(p.Centre, cible);
-                precision = $"à {ecart:0.000} m de la main";
-                return ecart < 0.03f;
+                return p != null && p.RemplaceParLaMontre && !p.Visible;
             }, 2f);
-            Ajouter("Alerter : la vraie main lâche le téléphone, il retourne dans la poche (l'appel continue)", () =>
+            Ajouter("Alerter : regarder sa montre montre le bouton vert APPELER LE 911", () => RegarderLaMontre(true), () =>
             {
-                Camera cam = Camera.main;
-                Composant<MainsJoueur>().SimulerPince(1, cam.transform.position + cam.transform.forward * 0.3f, false);
-            }, () => TelephoneEnPoche() && Composant<TelephoneAppel>().AppelEnCours, 2f);
+                var m = Composant<MontreConnectee>();
+                Transform bouton = BoutonDeLaMontre("BoutonAppel911");
+                precision = $"ouverte {m.Ouverte}, page {m.Page}, bouton {(bouton != null && bouton.gameObject.activeInHierarchy ? "visible" : "caché")}, cadran « {m.TexteCadran.Replace("\n", " ")} »";
+                return m.Ouverte && m.Page == 0 && bouton != null && bouton.gameObject.activeInHierarchy && m.TexteCadran.Contains("911");
+            }, 3f);
+            Ajouter("Photo en jeu : la montre-téléphone, bouton APPELER LE 911 (Logs/Controle/22_montre_911.png)", null, () => PhotoDeLaMontre("22_montre_911"));
+            Ajouter("Alerter : le doigt droit arrive devant APPELER LE 911 (2 cm) : l'appel ne part pas encore", () => DoigtSurLaMontre("BoutonAppel911", 0.02f), () =>
+                (float)EditorApplication.timeSinceStartup - debut > 0.3f && !Composant<TelephoneAppel>().AppelEnCours, 2f);
+            Ajouter("Alerter : le doigt touche APPELER LE 911 → le répartiteur répond, ses phrases s'affichent sur la montre", () => DoigtSurLaMontre("BoutonAppel911", -0.004f), () =>
+            {
+                var m = Composant<MontreConnectee>();
+                var a = Composant<TelephoneAppel>();
+                precision = $"appel {a.AppelEnCours}, réplique « {a.RepliqueEnCours} », montre « {m.TexteContenu.Replace("\n", " / ")} »";
+                return a.AppelEnCours && m.DernierBoutonTouche == "BoutonAppel911" && m.TexteContenu.Contains("Appel en cours")
+                       && a.RepliqueEnCours.Contains("9-1-1") && m.TexteContenu.Contains(a.RepliqueEnCours);
+            }, 3f);
+            Ajouter("Alerter : pendant l'appel, le bouton vert a disparu", null, () =>
+            {
+                Transform bouton = BoutonDeLaMontre("BoutonAppel911");
+                return bouton != null && !bouton.gameObject.activeInHierarchy;
+            }, 2f);
+            Ajouter("Alerter : sous-titres du 911 sur fond sombre, par-dessus le décor, 0,25 m sous le centre du regard", null, () =>
+            {
+                var t = Composant<TelephonePoche>();
+                Transform bulle = t != null ? t.transform.Find("BulleTelephone") : null;
+                var fond = bulle != null ? bulle.GetComponent<FondTexte>() : null;
+                var s = bulle != null ? bulle.GetComponent<SousTitres>() : null;
+                if (bulle == null || fond == null || s == null || s.texte == null) { precision = "bulle, fond ou texte introuvable (relancer l'installateur)"; return false; }
+                float ecart = Vector3.Distance(bulle.position, TelephonePoche.PlaceSousTitres(Camera.main.transform));
+                string shaderTexte = s.texte.fontSharedMaterial != null ? s.texte.fontSharedMaterial.shader.name : "aucun";
+                string shaderFond = fond.materiau != null ? fond.materiau.shader.name : "aucun";
+                precision = $"texte « {s.texte.text} », fond {(fond.Visible ? "visible" : "caché")}, à {ecart * 100f:0} cm de sa place, shaders {shaderTexte} / {shaderFond}";
+                return s.texte.gameObject.activeInHierarchy && fond.Visible && ecart < 0.1f && shaderTexte.Contains("Overlay") && shaderFond == "PremiersGestes/FondSurTout";
+            }, 3f);
+            Ajouter("Photo en jeu : la montre pendant l'appel au 911 (Logs/Controle/22_montre_appel.png)", null, () => PhotoDeLaMontre("22_montre_appel"));
+            Ajouter("Alerter : le doigt s'en va, le poignet se baisse", () => { Composant<MainsJoueur>().ArreterSimulation(1); RegarderLaMontre(false); }, () => !Composant<MontreConnectee>().Ouverte, 3f);
             Ajouter("Vraies mains : fin de la simulation", () => Composant<MainsJoueur>().ArreterSimulations(), null);
             Ajouter("Alerter : fin de l'appel → étape RCR", null, () => A(ScenarioStepId.Cpr), 60f);
             Ajouter("RCR : le téléphone est rangé et caché (il ne gêne pas la vue)", null, () => { var p = Composant<TelephonePoche>(); return !p.Visible && p.DansLaPoche; }, 2f);
@@ -579,6 +639,16 @@ namespace PremiersGestes.EditorTools
                 Vector3 versPoitrine = c.pointCompression.position - cam.transform.position;
                 Vector3 versPanneau = panneau.position - cam.transform.position;
                 return Vector3.Angle(versPoitrine, versPanneau) > 20f || versPanneau.magnitude > versPoitrine.magnitude;
+            });
+            Ajouter("RCR : le compteur reste dans la vue quand on regarde ses mains (moins de 45° de la poitrine)", null, () =>
+            {
+                Vector3 oeil = Camera.main.transform.position;
+                var c = Composant<CompteurCompressions>();
+                Transform panneau = Chercher("PanneauRCR");
+                if (panneau == null) { precision = "PanneauRCR introuvable"; return false; }
+                float angle = Vector3.Angle(c.pointCompression.position - oeil, panneau.position - oeil);
+                precision = $"{angle:0}° entre la poitrine et le compteur, compteur à {panneau.position.y - c.pointCompression.position.y:0.00} m au-dessus de la poitrine";
+                return angle < 45f;
             });
             Ajouter("RCR : mains croisées posées sur la poitrine, manettes cachées", () =>
             {
@@ -640,6 +710,15 @@ namespace PremiersGestes.EditorTools
                 var g = Composant<GifleVisage>();
                 return g != null && g.tete != null && !GifleVisage.Activee && !g.Gifler(Vector3.right * 3f) && g.Nombre == 0;
             });
+            Ajouter("Gifles : l'option revient à NON à chaque lancement (elle n'est plus gardée d'une partie à l'autre)", null, () =>
+            {
+                bool avant = GifleVisage.Activee;
+                GifleVisage.Activee = true;
+                typeof(GifleVisage).GetMethod("RemettreANon", BindingFlags.NonPublic | BindingFlags.Static)?.Invoke(null, null);
+                bool remiseANon = !GifleVisage.Activee;
+                GifleVisage.Activee = avant;
+                return remiseANon && !PlayerPrefs.HasKey("PremiersGestes.Gifles");
+            });
             Ajouter("Gifles : le bouton de la montre les active (GIFLES : OUI)", () => Composant<WristMenuController>().BasculerGifles(), () =>
             {
                 Transform bouton = Chercher("BoutonGifles");
@@ -674,6 +753,13 @@ namespace PremiersGestes.EditorTools
             Ajouter("RCR : 30 compressions", () => Appeler(Composant<CompteurCompressions>(), "TestTrenteCompressions"), () => A(ScenarioStepId.Aed));
             Ajouter("DEA : il est à côté de la victime", null, () => DEAProcheDeSaPlace(), 2f);
             Ajouter("DEA : l'écran donne ses instructions", null, () => { var d = Composant<DeaController>(); return d.ecran != null && d.ecran.text.Length > 0; }, 2f);
+            // Vidéo du 7 décembre (112 – 116 s) : un rectangle noir pur au-dessus de la rue, à l'étape DEA
+            Ajouter("Rectangle noir : ce qu'on voit en levant la tête près de la victime, à l'étape DEA (Logs/Controle/rectangle_noir.txt, photos 28_rectangle_noir_*)",
+                    () => suspectsNoir = DiagnosticRectangleNoir(out resumeNoir), () =>
+            {
+                precision = resumeNoir;
+                return suspectsNoir == 0;
+            }, 0.5f, true);
             Ajouter("DEA : électrodes orange sur le DEA, elles grossissent doucement pour montrer quoi prendre", () => { tailleMin = float.MaxValue; tailleMax = 0f; }, () =>
             {
                 var d = Composant<DeaController>();
@@ -715,7 +801,8 @@ namespace PremiersGestes.EditorTools
             {
                 var d = Composant<DeaController>();
                 Composant<MainsJoueur>().SimulerPince(1, d.Electrodes[0].transform.position, true);
-            }, () => Composant<InteractionsMains>().Tenu(1) == Composant<DeaController>().Electrodes[0], 2f);
+            }, () => Pincer(Composant<DeaController>().Electrodes[0].transform.position,
+                            () => Composant<InteractionsMains>().Tenu(1) == Composant<DeaController>().Electrodes[0]), 2f);
             Ajouter("DEA : la main amène l'électrode sur un rond vert", () =>
             {
                 var d = Composant<DeaController>();
@@ -738,6 +825,20 @@ namespace PremiersGestes.EditorTools
                 // La main doit être vue ouverte au moins une image : sinon le prochain pincement n'en serait pas un nouveau
                 return d.ElectrodesPosees == 1 && d.EmplacementDe(d.Electrodes[0]) != null && !Composant<MainsJoueur>().Main(1).pince;
             }, 2f);
+            Ajouter("DEA : l'électrode 1 est posée à plat sur la poitrine (pas sur la tranche)", null, () =>
+            {
+                var d = Composant<DeaController>();
+                MeshRenderer rendu = d.Electrodes[0].GetComponentInChildren<MeshRenderer>();
+                Vector3 taille = rendu != null ? rendu.bounds.size : Vector3.one;
+                float angle = 0f;
+                foreach (string nom in new[] { "EmplacementDroite/AttacheElectrode", "EmplacementGauche/AttacheElectrode" })
+                {
+                    Transform attache = Chercher(nom);
+                    angle = Mathf.Max(angle, attache != null ? Vector3.Angle(attache.up, Vector3.up) : 180f);
+                }
+                precision = $"électrode {taille.x * 100f:0.0} × {taille.y * 100f:0.0} × {taille.z * 100f:0.0} cm (la hauteur doit être l'épaisseur), attaches inclinées jusqu'à {angle:0}° (180 = absentes : relancer l'installateur)";
+                return angle < 25f && taille.y < Mathf.Min(taille.x, taille.z) * 0.6f;
+            }, 2f);
             Ajouter("Montre : la page À FAIRE coche l'électrode 1", null, () =>
             {
                 string texte = Composant<MontreConnectee>().TexteAFaire(ScenarioStepId.Aed);
@@ -748,7 +849,8 @@ namespace PremiersGestes.EditorTools
             {
                 var d = Composant<DeaController>();
                 Composant<MainsJoueur>().SimulerPince(1, d.Electrodes[1].transform.position, true);
-            }, () => Composant<InteractionsMains>().Tenu(1) == Composant<DeaController>().Electrodes[1], 2f);
+            }, () => Pincer(Composant<DeaController>().Electrodes[1].transform.position,
+                            () => Composant<InteractionsMains>().Tenu(1) == Composant<DeaController>().Electrodes[1]), 2f);
             Ajouter("DEA : la main sort de la vue du casque un instant, elle garde l'électrode", () => Composant<MainsJoueur>().SimulerPerte(1), () =>
             {
                 precision = "l'électrode a été lâchée tout de suite";
@@ -786,24 +888,54 @@ namespace PremiersGestes.EditorTools
             }, 2f);
             Ajouter("DEA : analyse puis « Choc conseillé »", null, () => { var d = Composant<DeaController>(); return d.ecran != null && d.ecran.text.Contains("Choc conseillé"); }, 6f);
             Ajouter("DEA : la vraie main touche le bouton rouge → choc", () => Composant<MainsJoueur>().SimulerPince(1, Composant<DeaController>().boutonChoc.transform.position, false), () => A(ScenarioStepId.End));
-            Ajouter("Fin : le bilan apparaît", () => Composant<MainsJoueur>().ArreterSimulations(), () =>
+            Ajouter("Fin : le bilan attend la fin de l'évacuation (il apparaîtra dans l'ambulance)", () => Composant<MainsJoueur>().ArreterSimulations(),
+                    () => Evacuation.AttendLaFin && !Composant<BilanController>().panneau.activeSelf);
+            Ajouter("Fin : la sirène retentit (sur le toit de l'ambulance)", null, () =>
             {
-                var b = Composant<BilanController>();
-                var etoiles = Texte("TexteEtapes");
-                return b.panneau.activeSelf && etoiles != null && etoiles.text.Contains("*");
-            }, 3f);
-            Ajouter("Fin : le bilan compte les gifles (Gifles : 1)", null, () =>
+                var a = Composant<Ambulancier>();
+                AudioSource sirene = a != null && a.ArriveeEnRoulant && a.sirene != null ? a.sirene : Composant<FinScenario>()?.GetComponent<AudioSource>();
+                if (a != null && a.ambulance != null) ambulanceAvant = a.ambulance.transform.position;
+                return sirene != null && sirene.isPlaying;
+            }, 4f);
+            Ajouter("Fin : l'ambulance arrive en roulant dans la rue", null, () =>
             {
-                var etapes = Texte("TexteEtapes");
-                precision = etapes != null ? etapes.text.Replace("\n", " / ") : "texte des étapes introuvable";
-                return etapes != null && etapes.text.Contains("Gifles : 1");
+                var a = Composant<Ambulancier>();
+                float roule = a.ambulance != null ? Vector3.Distance(a.ambulance.transform.position, ambulanceAvant) : 0f;
+                precision = $"en route {a.AmbulanceEnRoute}, a roulé {roule:0.0} m";
+                return a.ArriveeEnRoulant && (a.AmbulanceEnRoute || a.AmbulanceGaree) && roule > 3f;
+            }, 6f);
+            Ajouter("Fin : l'ambulance se gare, portes arrière ouvertes à 4–6 m de la victime, la sirène se tait", null, () =>
+            {
+                var a = Composant<Ambulancier>();
+                Transform amb = a.ambulance.transform;
+                var caisse = amb.GetComponent<BoxCollider>();
+                Vector3 portes = amb.TransformPoint(new Vector3(0f, 0f, caisse != null ? caisse.center.z - caisse.size.z * 0.5f : -2.2f));
+                float distance = Vector3.Distance(Plat(portes), Plat(Composant<CompteurCompressions>().pointCompression.position));
+                bool ouvertes = a.portesOuvertes != null && a.portesOuvertes.activeInHierarchy;
+                precision = $"garée {a.AmbulanceGaree}, portes ouvertes {ouvertes}, à {distance:0.0} m de la victime, sirène {(a.sirene != null && a.sirene.isPlaying ? "allumée" : "éteinte")}";
+                return a.AmbulanceGaree && ouvertes && distance >= 4f && distance <= 6.5f && (a.sirene == null || !a.sirene.isPlaying);
+            }, 15f);
+            Ajouter("Photo en jeu : l'ambulance garée, vue par le joueur (Logs/Controle/23_ambulance_garee.png)", null, () =>
+            {
+                Camera cam = Camera.main;
+                Vector3 cible = Composant<Ambulancier>().ambulance.transform.position + Vector3.up * 1f;
+                ControleScene.Photo("23_ambulance_garee", cam.transform.position, Quaternion.LookRotation(cible - cam.transform.position));
+                return true;
             });
-            Ajouter("Fin : la sirène retentit", null, () => { var f = Composant<FinScenario>(); return f != null && f.GetComponent<AudioSource>().isPlaying; }, 3f);
+            Ajouter("Fin : l'arrière de l'ambulance a un intérieur (plancher, armoires, plafonnier), plus un aplat noir", null, () =>
+            {
+                var a = Composant<Ambulancier>();
+                var noms = new HashSet<string>();
+                foreach (Transform t in a.ambulance.GetComponentsInChildren<Transform>(true)) noms.Add(t.name);
+                string[] manquants = Array.FindAll(new[] { "PlancherOuverture", "Plafonnier", "ArmoireGauche", "ArmoireDroite" }, n => !noms.Contains(n));
+                precision = manquants.Length > 0 ? "manquants : " + string.Join(", ", manquants) : null;
+                return manquants.Length == 0;
+            });
             Ajouter("Fin : l'ambulancier marche les bras baissés (pas en T)", null, () =>
             {
                 var a = Composant<Ambulancier>();
                 return a.personnage.gameObject.activeSelf && a.personnage.IsWalking && BrasBaisses(a.personnage);
-            }, 8f);
+            }, 10f);
             Ajouter("Fin : l'ambulancier arrive près de la victime", null, () =>
             {
                 var a = Composant<Ambulancier>();
@@ -844,9 +976,224 @@ namespace PremiersGestes.EditorTools
                 return (float)EditorApplication.timeSinceStartup - debut > 3f && poitrineMax - poitrineMin > 0.01f;
             }, 5f, true);
 
+            // La nouvelle fin : soulever la victime avec l'ambulancier, pousser la civière jusqu'à l'ambulance, y monter
+            Ajouter("Fin : la civière est sortie de l'ambulance", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                return e != null && e.civiere != null && e.civiere.gameObject.activeInHierarchy;
+            }, 5f);
+            Ajouter("Fin : on entend la ville et le moteur de l'ambulance pendant l'évacuation (plus de silence)", null, () => Composant<Evacuation>().AmbianceEnCours, 3f);
+            Ajouter("Fin : l'ambulancier amène la civière en la tenant à deux mains (elle ne le suit plus toute seule)", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                precision = $"phase {e.EtapeEvacuation}";
+                return e.CiviereAmeneeEnLaTenant;
+            }, 45f);
+            Ajouter("Fin : le cœur repart, l'ambulancier amène la civière à côté de la victime ; poignée verte sur ses jambes", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                precision = $"phase {e.EtapeEvacuation}";
+                return e.EtapeEvacuation == Evacuation.Phase.Soulever && e.poigneeJambes.Active;
+            }, 45f);
+            Ajouter("Fin : la civière est posée à côté de la victime", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                Vector3 poitrine = Composant<CompteurCompressions>().pointCompression.position;
+                float ecart = Vector3.Distance(Plat(e.civiere.position), Plat(poitrine));
+                precision = $"civière à {ecart:0.00} m de la poitrine";
+                return ecart > 0.5f && ecart < 1.6f;
+            });
+            Ajouter("Photo en jeu : la civière à côté de la victime, poignée verte sur les jambes (Logs/Controle/24_civiere.png)", null, () =>
+            {
+                PhotoCiviere("24_civiere");
+                return true;
+            });
+            Ajouter("Fin : l'ambulancier est penché à la tête de la victime, ses mains sous ses épaules", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                Animator soignant = Composant<Ambulancier>().personnage.GetComponentInChildren<Animator>();
+                Animator corps = e.victime.GetComponentInChildren<Animator>();
+                if (e.PoseAmbulancier == null || soignant == null || corps == null || !soignant.isHuman || !corps.isHuman) { precision = "PoseIK ou squelettes introuvables (relancer l'installateur)"; return false; }
+                Vector3 mg = soignant.GetBoneTransform(HumanBodyBones.LeftHand).position, md = soignant.GetBoneTransform(HumanBodyBones.RightHand).position;
+                Vector3 eg = corps.GetBoneTransform(HumanBodyBones.LeftUpperArm).position, ed = corps.GetBoneTransform(HumanBodyBones.RightUpperArm).position;
+                float ecart = Mathf.Max(Mathf.Min(Vector3.Distance(mg, eg), Vector3.Distance(mg, ed)), Mathf.Min(Vector3.Distance(md, eg), Vector3.Distance(md, ed)));
+                precision = $"penché {e.AmbulancierPenche} (accroupi {e.PoseAmbulancier.Accroupi:0.00}), mains à {ecart * 100f:0} cm des épaules";
+                return e.AmbulancierPenche && e.PoseAmbulancier.Accroupi > 0.8f && ecart < 0.3f;
+            }, 4f);
+            Ajouter("Fin : la vraie main droite s'approche de la poignée des jambes",
+                    () => Composant<MainsJoueur>().SimulerPince(1, Composant<Evacuation>().poigneeJambes.transform.position, false),
+                    () => !Composant<MainsJoueur>().Main(1).pince, 2f);
+            Ajouter("Fin : la main pince la poignée des jambes → l'ambulancier compte « à trois, on soulève »",
+                    () => Composant<MainsJoueur>().SimulerPince(1, Composant<Evacuation>().poigneeJambes.transform.position, true), () =>
+            {
+                var e = Composant<Evacuation>();
+                var a = Composant<Ambulancier>();
+                return Pincer(e.poigneeJambes.transform.position, () => e.poigneeJambes.Tenue) && a.bulle != null && a.bulle.texte.text.Contains("trois");
+            }, 2f);
+            Ajouter("Fin : le suivi perd la main 0,2 s pendant le compte : le compte continue",
+                    () => Composant<MainsJoueur>().SimulerPince(1, Composant<Evacuation>().poigneeJambes.transform.position, false), () =>
+            {
+                var e = Composant<Evacuation>();
+                if ((float)EditorApplication.timeSinceStartup - debut < 0.2f) return false;
+                bool tenue = Pincer(e.poigneeJambes.transform.position, () => e.poigneeJambes.Tenue);
+                precision = $"main reprise {tenue}, plus longue perte tolérée {e.PlusLonguePerteToleree:0.00} s (marge {e.toleranceLacher:0.00} s), phase {e.EtapeEvacuation}";
+                return tenue && e.PlusLonguePerteToleree > 0.05f;
+            }, 2f);
+            Ajouter("Fin : la victime est soulevée à deux et posée sur la civière, attachée par les sangles", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                if (e.poigneeJambes.Active) Composant<MainsJoueur>().SimulerPince(1, e.poigneeJambes.transform.position, true); // La main suit les jambes
+                float hauteur = Composant<VictimeRCR>().HauteurPoitrine - e.civiere.position.y;
+                precision = $"phase {e.EtapeEvacuation}, poitrine à {hauteur:0.00} m du sol";
+                return e.PatientSurLaCiviere && e.victime.IsChildOf(e.civiere) && hauteur > 0.75f && e.sangles != null && e.sangles.activeSelf;
+            }, 12f); // Le levage se fait maintenant en 4 temps (environ 4 s) après le compte « à trois »
+            Ajouter("Fin : pendant le levage, la victime a croisé les bras et serré les jambes", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                if (e.PoseVictime == null) { precision = "PoseIK de la victime introuvable (relancer l'installateur)"; return false; }
+                precision = $"bras croisés {e.PoseVictime.BrasCroises:0.00}, jambes serrées {e.PoseVictime.JambesSerrees:0.00}";
+                return e.PoseVictime.BrasCroises > 0.9f && e.PoseVictime.JambesSerrees > 0.9f;
+            }, 2f);
+            Ajouter("Fin : la poignée des jambes est restée dans la main pendant le levage (elle ne s'envole plus)", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                precision = $"écart maximal poignée – main {e.EcartPoigneeMain * 100f:0.0} cm";
+                return e.EcartPoigneeMain < 0.05f;
+            });
+            Ajouter("Fin : la victime est alignée sur la civière (tête côté oreiller, pieds sur la civière)", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                Animator corps = e.victime.GetComponentInChildren<Animator>();
+                if (corps == null || !corps.isHuman) { precision = "squelette de la victime introuvable"; return false; }
+                Vector3 tete = e.civiere.InverseTransformPoint(corps.GetBoneTransform(HumanBodyBones.Head).position);
+                Vector3 pieds = e.civiere.InverseTransformPoint((corps.GetBoneTransform(HumanBodyBones.LeftFoot).position + corps.GetBoneTransform(HumanBodyBones.RightFoot).position) * 0.5f);
+                float bord = e.demiLongueurCiviere + 0.12f, demiLargeur = e.largeurCiviere * 0.5f;
+                precision = $"tête à x {tete.x:0.00} z {tete.z:0.00}, pieds à x {pieds.x:0.00} z {pieds.z:0.00} (civière : ±{demiLargeur:0.00} × ±{e.demiLongueurCiviere:0.00} m)";
+                return Mathf.Abs(tete.x) < demiLargeur && Mathf.Abs(pieds.x) < demiLargeur && tete.z > pieds.z && tete.z < bord && pieds.z > -bord;
+            });
+            Ajouter("Fin : les sangles passent au-dessus du corps (pas à travers)", null, () =>
+            {
+                bool ok = Composant<Evacuation>().SanglesAuDessusDuCorps(out string detail);
+                precision = detail;
+                return ok;
+            }, 2f);
+            Ajouter("Fin : la main s'ouvre, la poignée des jambes s'éteint",
+                    () => Composant<MainsJoueur>().SimulerPince(1, Composant<Evacuation>().poigneeJambes.transform.position, false),
+                    () => !Composant<MainsJoueur>().Main(1).pince && !Composant<Evacuation>().poigneeJambes.Active && Composant<InteractionsMains>().Tenu(1) == null, 2f);
+            Ajouter("Fin : la poignée verte au pied de la civière s'allume (pousser jusqu'à l'ambulance)", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                precision = $"phase {e.EtapeEvacuation}";
+                return e.EtapeEvacuation == Evacuation.Phase.Pousser && e.poigneePousser.Active;
+            }, 10f);
+            Ajouter("Photo en jeu : la victime attachée sur la civière (Logs/Controle/24_victime_sur_civiere.png)", null, () =>
+            {
+                PhotoCiviere("24_victime_sur_civiere");
+                return true;
+            });
+            Ajouter("Fin : la main pince la poignée de la civière : le joueur se retrouve derrière et la pousse", () =>
+            {
+                joueurAvantCiviere = Plat(Camera.main.transform.position);
+                Composant<MainsJoueur>().SimulerPince(1, Composant<Evacuation>().poigneePousser.transform.position, true);
+            }, () =>
+            {
+                var e = Composant<Evacuation>();
+                bool tenue = Pincer(e.poigneePousser.transform.position, () => e.poigneePousser.Tenue); // La main reste sur la poignée
+                precision = $"tenue {tenue}, avancée {e.Progression * 100f:0} %";
+                return tenue && e.Progression > 0.1f;
+            }, 8f);
+            Ajouter("Fin : la civière roule jusqu'aux portes arrière, le joueur avance avec elle", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                if (e.poigneePousser.Active) Composant<MainsJoueur>().SimulerPince(1, e.poigneePousser.transform.position, true);
+                float pres = Vector3.Distance(Plat(Camera.main.transform.position), Plat(e.poigneePousser.transform.position));
+                float parcouru = Vector3.Distance(Plat(Camera.main.transform.position), joueurAvantCiviere);
+                precision = $"phase {e.EtapeEvacuation}, avancée {e.Progression * 100f:0} %, joueur à {pres:0.0} m de la poignée, à {parcouru:0.0} m de sa place de départ";
+                return e.EtapeEvacuation >= Evacuation.Phase.Chargement && pres < 1.2f && parcouru > 2f;
+            }, 20f);
+            Ajouter("Fin : la main lâche la civière",
+                    () => Composant<MainsJoueur>().SimulerPince(1, Composant<Evacuation>().poigneePousser.transform.position, false),
+                    () => !Composant<MainsJoueur>().Main(1).pince, 2f);
+            Ajouter("Fin : la civière monte dans l'ambulance, l'ambulancier dit de monter", () => Composant<MainsJoueur>().ArreterSimulations(), () =>
+            {
+                var e = Composant<Evacuation>();
+                var a = Composant<Ambulancier>();
+                precision = $"phase {e.EtapeEvacuation}";
+                return e.EtapeEvacuation >= Evacuation.Phase.Interieur
+                       || (e.EtapeEvacuation == Evacuation.Phase.Chargement && a.bulle != null && a.bulle.texte.text.Contains("Monte"));
+            }, 8f);
+            Ajouter("Fin : fondu au noir, le joueur est à l'arrière de l'ambulance à côté de l'ambulancier, la victime sur la civière", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                Vector3 cam = Camera.main.transform.position;
+                float joueur = Vector3.Distance(Plat(cam), Plat(e.interieurJoueur.position));
+                float ambulancier = Vector3.Distance(Plat(cam), Plat(Composant<Ambulancier>().personnage.transform.position));
+                float civiere = Vector3.Distance(e.civiere.position, e.interieurCiviere.position);
+                precision = $"joueur à {joueur:0.00} m de sa place, ambulancier à {ambulancier:0.0} m de lui, civière à {civiere:0.00} m de sa place";
+                return e.interieur.activeInHierarchy && FonduFini() && joueur < 0.3f && ambulancier < 2.5f && civiere < 0.05f && e.victime.IsChildOf(e.civiere);
+            }, 10f);
+            Ajouter("Fin : dans l'ambulance, le joueur est assis (vue à hauteur d'une personne assise)", null, () =>
+            {
+                var g = Composant<KneelHeightAdjuster>();
+                float yeux = Camera.main.transform.position.y - Composant<Unity.XR.CoreUtils.XROrigin>().transform.position.y;
+                precision = $"assis {g != null && g.AssisDansLAmbulance}, yeux à {yeux:0.00} m du plancher";
+                return g != null && g.AssisDansLAmbulance && yeux < 1.35f;
+            }, 2f);
+            Ajouter("Fin : l'ambulancier dit « Bon travail, tu lui as sauvé la vie »", null, () =>
+            {
+                var a = Composant<Ambulancier>();
+                return a.bulle != null && a.bulle.texte.gameObject.activeInHierarchy && a.bulle.texte.text.Contains("sauvé la vie");
+            }, 4f);
+            Ajouter("Fin : dans l'ambulance, on entend le moteur et le moniteur cardiaque", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                return e.sonRoute != null && e.sonRoute.isPlaying;
+            }, 2f);
+            Ajouter("Photo en jeu : dans l'ambulance, ce que voit le joueur (Logs/Controle/25_interieur_ambulance.png)", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                Vector3 oeil = Camera.main.transform.position;
+                Vector3 cible = (e.civiere.position + Composant<Ambulancier>().personnage.transform.position) * 0.5f + Vector3.up * 0.9f;
+                ControleScene.Photo("25_interieur_ambulance", oeil, Quaternion.LookRotation(cible - oeil));
+                return true;
+            });
+            Ajouter("Fin : le bilan apparaît (dans l'ambulance)", null, () =>
+            {
+                var b = Composant<BilanController>();
+                var etoiles = Texte("TexteEtapes");
+                return b.panneau.activeSelf && etoiles != null && etoiles.text.Contains("*") && Composant<Evacuation>().EtapeEvacuation == Evacuation.Phase.Terminee;
+            }, 8f);
+            Ajouter("Fin : le bilan compte les gifles (Gifles : 1)", null, () =>
+            {
+                var etapes = Texte("TexteEtapes");
+                precision = etapes != null ? etapes.text.Replace("\n", " / ") : "texte des étapes introuvable";
+                return etapes != null && etapes.text.Contains("Gifles : 1");
+            });
+            Ajouter("Fin : le bilan apparaît presque droit devant (moins de 15° sur le côté, à 1,1 – 1,5 m)", null, () =>
+            {
+                Transform cam = Camera.main.transform;
+                Vector3 vers = Plat(Composant<BilanController>().transform.position - cam.position);
+                float angle = Vector3.Angle(Plat(cam.forward), vers);
+                precision = $"{angle:0}° sur le côté, à {vers.magnitude:0.00} m";
+                return angle < 15f && vers.magnitude > 1.1f && vers.magnitude < 1.5f;
+            });
+            Ajouter("Photo en jeu : le bilan dans l'ambulance (Logs/Controle/25_bilan_ambulance.png)", null, () =>
+            {
+                Vector3 oeil = Camera.main.transform.position;
+                Vector3 bilan = Composant<BilanController>().panneau.transform.position;
+                ControleScene.Photo("25_bilan_ambulance", oeil, Quaternion.LookRotation(bilan - oeil));
+                return true;
+            });
+
             Ajouter("Retour à l'accueil (bouton ACCUEIL de la montre, touché 2 fois pour confirmer)", () => { Appuyer("BoutonAccueil"); Appuyer("BoutonAccueil"); }, () => A(ScenarioStepId.Welcome));
             Ajouter("Remise à zéro : téléphone rangé dans la poche", null, () => TelephoneEnPoche(), 2f);
             Ajouter("Remise à zéro : DEA à sa place", null, () => Vector3.Distance(Position("DEA"), departDEA) < 0.05f, 2f);
+            Ajouter("Remise à zéro : électrodes rangées sur le DEA, pas prenables tant qu'il est dans sa borne", null, () =>
+            {
+                var d = Composant<DeaController>();
+                precision = string.Join(", ", Array.ConvertAll(d.Electrodes, e => $"{e.name} {(e.enabled ? "prenable" : "bloquée")}{(e.isSelected ? " (tenue)" : "")}"));
+                return Array.TrueForAll(d.Electrodes, e => !e.isSelected && !e.enabled) && !d.PeutServir;
+            }, 2f);
             Ajouter("Remise à zéro : passant à sa place", null, () => { var p = Composant<PassantDEA>(); return p.Actuel == PassantDEA.Etat.Attente && Vector3.Distance(p.personnage.transform.position, departPassant) < 0.05f; }, 2f);
             Ajouter("Remise à zéro : le piéton est de nouveau debout, la voiture repartie au loin", null, () =>
             {
@@ -854,6 +1201,12 @@ namespace PremiersGestes.EditorTools
                 return !a.Termine && Vector3.Angle(a.victime.up, Vector3.up) < 10f && Vector3.Distance(a.voiture.position, a.departVoiture.position) < 0.1f;
             }, 2f);
             Ajouter("Remise à zéro : ambulancier et bilan cachés", null, () => !Composant<Ambulancier>().personnage.gameObject.activeSelf && !Composant<BilanController>().panneau.activeSelf, 2f);
+            Ajouter("Remise à zéro : civière et intérieur de l'ambulance cachés, la victime n'est plus sur la civière", null, () =>
+            {
+                var e = Composant<Evacuation>();
+                return e.EtapeEvacuation == Evacuation.Phase.Aucune && !e.civiere.gameObject.activeSelf && !e.interieur.activeSelf
+                       && !e.victime.IsChildOf(e.civiere) && !e.PatientSurLaCiviere;
+            }, 2f);
             Ajouter("Remise à zéro : le joueur est revenu à son point de départ (zone d'entraînement)", null, () =>
             {
                 float ecart = Vector3.Distance(Plat(Camera.main.transform.position), departJoueur);
@@ -865,6 +1218,215 @@ namespace PremiersGestes.EditorTools
             Ajouter("Mode Examen : aucun repère", null, () => !Actif("Danger_1/Repere"), 2f);
             Ajouter("Mode Examen : la montre ne donne aucune aide", null, () => Composant<MontreConnectee>().TexteAFaire(ScenarioStepId.SecureArea).Contains("aucune aide"));
             Ajouter("Mode Examen : retour à l'accueil", () => { Scenario().BackToHome(); ModeJeu.Choisir(Mode.Guide); }, () => A(ScenarioStepId.Welcome));
+
+            // Aller chercher le DEA soi-même, au lieu d'envoyer le passant : le prendre dans sa borne, le poser dans le cercle vert
+            Ajouter("DEA soi-même : à l'étape Alerter, une poignée verte brille sur le DEA, dans sa borne (électrodes pas encore prenables)",
+                    () => { Composant<MainsJoueur>().ArreterSimulations(); Scenario().GoToStep(ScenarioStepId.CallForHelp); }, () =>
+            {
+                var p = Composant<PorterDEA>();
+                if (p == null || p.poignee == null) { precision = "PorterDEA introuvable (relance l'installateur)"; return false; }
+                var d = Composant<DeaController>();
+                precision = $"étape {Scenario().CurrentStep}, poignée active {p.poignee.Active} (lueur {(p.poignee.lueur != null && p.poignee.lueur.gameObject.activeInHierarchy)}), " +
+                            $"DEA à {Vector3.Distance(Position("DEA"), departDEA):0.00} m de sa borne, DEA près de la victime {d.PeutServir}, " +
+                            $"électrode 1 {(d.Electrodes[0].enabled ? "prenable" : "bloquée")}{(d.Electrodes[0].isSelected ? " (tenue)" : "")}";
+                return A(ScenarioStepId.CallForHelp) && p.Disponible && p.poignee.Active && p.poignee.lueur != null && p.poignee.lueur.gameObject.activeInHierarchy
+                       && Vector3.Distance(Position("DEA"), departDEA) < 0.05f && !d.PeutServir && !d.Electrodes[0].enabled;
+            }, 2f);
+            Ajouter("DEA soi-même : une flèche verte « DEA » flotte au-dessus de la borne (mode Guidé)", null, () =>
+            {
+                var p = Composant<PorterDEA>();
+                precision = p == null ? "PorterDEA introuvable" : $"balise {(p.balise != null ? (p.BaliseVisible ? "visible" : "cachée") : "absente (relancer l'installateur)")}";
+                return p != null && p.balise != null && p.BaliseVisible;
+            }, 2f);
+            Ajouter("Photo en jeu : la poignée verte du DEA dans sa borne (Logs/Controle/27_dea_borne.png)", null, () =>
+            {
+                Vector3 poignee = Composant<PorterDEA>().poignee.transform.position;
+                Transform station = Chercher("StationDEA");
+                Vector3 devant = station != null ? Plat(station.forward).normalized : Vector3.forward;
+                Vector3 oeil = poignee + devant * 1.1f + Vector3.up * 0.45f;
+                ControleScene.Photo("27_dea_borne", oeil, Quaternion.LookRotation(poignee - oeil));
+                return true;
+            });
+            Ajouter("DEA soi-même : la vraie main droite pince la poignée verte → elle prend le DEA (pas de téléportation)",
+                    () => Composant<MainsJoueur>().SimulerPince(1, Composant<PorterDEA>().poignee.transform.position, true),
+                    () => Pincer(Composant<PorterDEA>().poignee.transform.position,
+                                 () => Composant<InteractionsMains>().Tenu(1) == Composant<PorterDEA>().poignee && Composant<PorterDEA>().Porte), 2f);
+            Ajouter("DEA soi-même : la flèche verte disparaît quand on porte le DEA", null, () => { var p = Composant<PorterDEA>(); return p != null && !p.BaliseVisible; }, 2f);
+            Ajouter("DEA soi-même : le DEA suit la main, le cercle vert montre où le poser", () =>
+            {
+                Composant<MainsJoueur>().SimulerPince(1, MiCheminDEA() + Vector3.up * 1.0f, true);
+            }, () =>
+            {
+                var p = Composant<PorterDEA>();
+                Vector3 main = Composant<MainsJoueur>().Main(1).PointDePince;
+                Vector3 centre = p.dea.Forme.center;
+                precision = $"DEA à {Vector3.Distance(Plat(centre), Plat(main)):0.00} m de la main, {(main.y - centre.y) * 100f:0} cm sous elle, cercle visible {p.cercle.gameObject.activeInHierarchy}";
+                return p.Porte && Vector3.Distance(Plat(centre), Plat(main)) < 0.15f && centre.y < main.y && main.y - centre.y < 0.4f
+                       && p.cercle.gameObject.activeInHierarchy;
+            }, 2f);
+            Ajouter("DEA soi-même : lâché loin du cercle, il tombe au sol (on peut le reprendre)",
+                    () => Composant<MainsJoueur>().SimulerPince(1, MiCheminDEA() + Vector3.up * 1.0f, false), () =>
+            {
+                var p = Composant<PorterDEA>();
+                Bounds forme = p.dea.Forme;
+                float hauteur = forme.min.y - (MiCheminDEA().y);
+                precision = $"porté {p.Porte}, dessous du DEA à {hauteur * 100f:0} cm du sol de départ, poignée active {p.poignee.Active}";
+                return !p.Porte && p.poignee.Active && !p.PoseParLeJoueur && Mathf.Abs(hauteur) < 0.6f
+                       && Vector3.Distance(Plat(forme.center), Plat(p.dea.positionCible.position)) > p.rayonDepot;
+            }, 2f);
+            Ajouter("DEA soi-même : la main reprend le DEA par terre",
+                    () => Composant<MainsJoueur>().SimulerPince(1, Composant<PorterDEA>().poignee.transform.position, true),
+                    () => Pincer(Composant<PorterDEA>().poignee.transform.position,
+                                 () => Composant<InteractionsMains>().Tenu(1) == Composant<PorterDEA>().poignee && Composant<PorterDEA>().Porte), 2f);
+            Ajouter("DEA soi-même : l'étape change (appel terminé) pendant qu'on le porte : la main le garde", () => Scenario().GoToStep(ScenarioStepId.Cpr), () =>
+            {
+                var p = Composant<PorterDEA>();
+                Composant<MainsJoueur>().SimulerPince(1, p.poignee.transform.position, true); // La main reste pincée
+                return A(ScenarioStepId.Cpr) && (float)EditorApplication.timeSinceStartup - debut > 0.4f && p.Porte
+                       && Composant<InteractionsMains>().Tenu(1) == p.poignee;
+            }, 2f);
+            Ajouter("DEA soi-même : la main amène le DEA au-dessus du cercle vert",
+                    () => Composant<MainsJoueur>().SimulerPince(1, Composant<PorterDEA>().cercle.position + Vector3.up * 0.8f, true), () =>
+            {
+                var p = Composant<PorterDEA>();
+                return p.Porte && Vector3.Distance(Plat(p.dea.Forme.center), Plat(p.cercle.position)) < 0.3f;
+            }, 2f);
+            Ajouter("DEA soi-même : la main s'ouvre → le DEA est posé à côté de la victime, le cercle disparaît",
+                    () => Composant<MainsJoueur>().SimulerPince(1, Composant<PorterDEA>().cercle.position + Vector3.up * 0.8f, false), () =>
+            {
+                var p = Composant<PorterDEA>();
+                precision = $"posé par le joueur {p.PoseParLeJoueur}, à sa place {DEAProcheDeSaPlace()}, poignée active {p.poignee.Active}, cercle visible {p.cercle.gameObject.activeInHierarchy}";
+                return !p.Porte && p.PoseParLeJoueur && DEAProcheDeSaPlace() && p.dea.ACoteDeLaVictime && !p.poignee.Active && !p.cercle.gameObject.activeInHierarchy;
+            }, 2f);
+            Ajouter("DEA soi-même : le passant n'y va plus (« Vous avez déjà le DEA ! »)", () => Composant<PassantDEA>().Envoyer(), () =>
+                (float)EditorApplication.timeSinceStartup - debut > 0.3f && Composant<PassantDEA>().Actuel == PassantDEA.Etat.Attente, 2f);
+            Ajouter("DEA soi-même : à l'étape DEA, le passant reste là et les électrodes se prennent", () =>
+            {
+                Composant<MainsJoueur>().ArreterSimulations();
+                Scenario().GoToStep(ScenarioStepId.Aed);
+            }, () =>
+            {
+                var d = Composant<DeaController>();
+                var passant = Composant<PassantDEA>();
+                precision = $"passant {passant.Actuel}, électrodes prenables {d.PeutServir}, écran « {(d.ecran != null ? d.ecran.text.Replace("\n", " ") : "")} »";
+                return A(ScenarioStepId.Aed) && (float)EditorApplication.timeSinceStartup - debut > 0.5f && passant.Actuel == PassantDEA.Etat.Attente
+                       && d.PeutServir && d.Electrodes[0].enabled && d.ecran != null && d.ecran.text.Contains("électrode");
+            }, 2f);
+            Ajouter("DEA soi-même : retour à l'accueil, le DEA retourne dans sa borne", () => Scenario().BackToHome(), () =>
+            {
+                var p = Composant<PorterDEA>();
+                return A(ScenarioStepId.Welcome) && Vector3.Distance(Position("DEA"), departDEA) < 0.05f && !p.DejaPris && !p.poignee.Active
+                       && !p.cercle.gameObject.activeInHierarchy && FonduFini();
+            }, 3f);
+
+            // Jouer sans manettes : se téléporter en pinçant (viser, relâcher), et le mode assis.
+            // D'abord la main gauche : elle porte la montre, elle ne se téléporte pas (sauf si la droite tient quelque chose)
+            Ajouter("DEA : à l'étape DEA sans DEA (mode Guidé), le passant laisse d'abord le choix (« borne verte »)", () =>
+            {
+                var p = Composant<PassantDEA>();
+                typeof(PassantDEA).GetMethod("OnStepChanged", BindingFlags.NonPublic | BindingFlags.Instance)?.Invoke(p, new object[] { ScenarioStepId.Aed });
+            }, () =>
+            {
+                var p = Composant<PassantDEA>();
+                string dit = p.bulle != null && p.bulle.texte != null ? p.bulle.texte.text : "";
+                precision = $"laisse le choix {p.LaisseLeChoix}, état {p.Actuel}, dit « {dit} »";
+                return p.LaisseLeChoix && p.Actuel == PassantDEA.Etat.Attente && dit.Contains("borne verte");
+            }, 2f);
+            Ajouter("DEA : fin de l'essai, le passant revient à sa place", () => Composant<PassantDEA>().Reinitialiser(), () =>
+            {
+                var p = Composant<PassantDEA>();
+                return !p.LaisseLeChoix && p.Actuel == PassantDEA.Etat.Attente;
+            }, 2f);
+            Ajouter("Mains seules : la main gauche s'ouvre devant le joueur (la droite n'est pas suivie)", () =>
+            {
+                var mains = Composant<MainsJoueur>();
+                mains.ArreterSimulation(1);
+                mains.SimulerPince(0, DevantLeJoueur(true), false);
+            }, () => (float)EditorApplication.timeSinceStartup - debut > 0.3f && !Composant<MainsJoueur>().Main(0).pince && FonduFini(), 3f);
+            Ajouter("Mains seules : la main gauche pince en visant le sol → pas d'arc (seule la main droite téléporte)", () =>
+            {
+                joueurAvantGauche = Plat(Camera.main.transform.position);
+                Composant<MainsJoueur>().SimulerPince(0, DevantLeJoueur(true), true);
+            }, () =>
+            {
+                Composant<MainsJoueur>().SimulerPince(0, DevantLeJoueur(true), true); // La main reste pincée
+                var t = Composant<TeleportationMains>();
+                if (t == null) { precision = "TeleportationMains introuvable (relance l'installateur)"; return false; }
+                precision = $"vise {t.Vise}, arc affiché {t.arc != null && t.arc.enabled}";
+                return (float)EditorApplication.timeSinceStartup - debut > 0.6f && !t.Vise && (t.arc == null || !t.arc.enabled);
+            }, 2f);
+            Ajouter("Mains seules : la main gauche s'ouvre → le joueur ne bouge pas", () => Composant<MainsJoueur>().SimulerPince(0, DevantLeJoueur(true), false), () =>
+            {
+                var t = Composant<TeleportationMains>();
+                float ecart = Vector3.Distance(Plat(Camera.main.transform.position), joueurAvantGauche);
+                precision = $"le joueur a bougé de {ecart:0.00} m, téléportations avec les mains : {t.Teleportations}";
+                if ((float)EditorApplication.timeSinceStartup - debut < 0.6f) return false;
+                Composant<MainsJoueur>().ArreterSimulation(0);
+                return t.Teleportations == 0 && ecart < 0.05f;
+            }, 2f);
+            Ajouter("Mains seules : la main droite s'ouvre devant le joueur", () => Composant<MainsJoueur>().SimulerPince(1, DevantLeJoueur(), false),
+                    () => !Composant<MainsJoueur>().Main(1).pince && FonduFini(), 3f);
+            Ajouter("Mains seules : pincer en visant le sol devant soi → un arc bleu montre où on va", () =>
+            {
+                joueurAvantSaut = Plat(Camera.main.transform.position);
+                Composant<MainsJoueur>().SimulerPince(1, DevantLeJoueur(), true);
+            }, () =>
+            {
+                Composant<MainsJoueur>().SimulerPince(1, DevantLeJoueur(), true); // La main reste pincée devant le joueur
+                var t = Composant<TeleportationMains>();
+                if (t == null) { precision = "TeleportationMains introuvable (relance l'installateur)"; return false; }
+                precision = $"vise {t.Vise}, cible valide {t.CibleValide}, point visé {t.PointVise}, à {Vector3.Distance(Plat(t.PointVise), joueurAvantSaut):0.0} m";
+                return t.Vise && t.CibleValide && t.arc != null && t.arc.enabled && t.arc.positionCount > 2;
+            }, 3f);
+            Ajouter("Photo en jeu : l'arc de téléportation de la main (Logs/Controle/26_teleportation_main.png)", null, () =>
+            {
+                var t = Composant<TeleportationMains>();
+                Vector3 oeil = Camera.main.transform.position;
+                ControleScene.Photo("26_teleportation_main", oeil, Quaternion.LookRotation(t.PointVise - oeil));
+                return true;
+            });
+            Ajouter("Mains seules : la main s'ouvre → le joueur se téléporte là où il visait (une seule fois dans tout le test)",
+                    () => Composant<MainsJoueur>().SimulerPince(1, DevantLeJoueur(), false), () =>
+            {
+                var t = Composant<TeleportationMains>();
+                float saut = Vector3.Distance(Plat(Camera.main.transform.position), joueurAvantSaut);
+                precision = $"le joueur a bougé de {saut:0.0} m, téléportations avec les mains : {t.Teleportations}";
+                return t.Teleportations == 1 && saut > 1f && FonduFini() && !t.Vise;
+            }, 3f);
+            Ajouter("Mode assis : le joueur s'assoit (vue 45 cm plus bas) et touche MODE ASSIS → la vue remonte à hauteur d'adulte debout", () =>
+            {
+                Composant<MainsJoueur>().ArreterSimulations();
+                var g = Composant<KneelHeightAdjuster>();
+                vueAvantAssis = g.cameraOffset.localPosition.y;
+                g.cameraOffset.localPosition += Vector3.down * 0.45f; // Comme un joueur assis sur une chaise
+                Appuyer("BoutonAssis");
+            }, () =>
+            {
+                var g = Composant<KneelHeightAdjuster>();
+                float yeux = Camera.main.transform.position.y - g.cameraOffset.parent.position.y;
+                precision = $"yeux à {yeux:0.00} m du sol, mode assis {KneelHeightAdjuster.ModeAssis}";
+                return KneelHeightAdjuster.ModeAssis && Mathf.Abs(yeux - g.hauteurYeuxDebout) < 0.05f;
+            }, 2f);
+            Ajouter("Mode assis : la montre affiche MODE ASSIS : OUI", null, () =>
+            {
+                Transform bouton = BoutonDeLaMontre("BoutonAssis");
+                var etiquette = bouton != null ? bouton.GetComponentInChildren<TMP_Text>(true) : null;
+                precision = etiquette != null ? etiquette.text : "bouton introuvable";
+                return etiquette != null && etiquette.text == "MODE ASSIS : OUI";
+            }, 2f);
+            Ajouter("Mode assis : toucher encore MODE ASSIS le désactive, la vue redescend", () => Appuyer("BoutonAssis"), () =>
+            {
+                var g = Composant<KneelHeightAdjuster>();
+                float ecart = g.cameraOffset.localPosition.y - (vueAvantAssis - 0.45f);
+                precision = $"écart {ecart * 100f:0.0} cm, mode assis {KneelHeightAdjuster.ModeAssis}";
+                return !KneelHeightAdjuster.ModeAssis && Mathf.Abs(ecart) < 0.01f;
+            }, 2f);
+            Ajouter("Mode assis : le joueur se relève (fin du test)", () =>
+            {
+                var g = Composant<KneelHeightAdjuster>();
+                Vector3 vue = g.cameraOffset.localPosition;
+                g.cameraOffset.localPosition = new Vector3(vue.x, vueAvantAssis, vue.z);
+            }, null);
             return liste;
         }
 
@@ -1090,6 +1652,138 @@ namespace PremiersGestes.EditorTools
             info.Invoke(cible, null);
         }
 
+        // --- Le rectangle noir de la vidéo du 7 décembre (112 – 116 s) ---
+        // À genoux près de la victime, à l'étape DEA, le joueur lève la tête : un rectangle noir pur, fixe dans le monde,
+        // au-dessus de la rue. On liste tout ce qui se voit en hauteur depuis cet endroit (plus haut que 1,6 m, entre 1 et 30 m),
+        // on signale ce qui pourrait s'afficher en noir sur le Quest (matériau presque noir, shader manquant ou non pris en charge,
+        // toile à fond sombre), on décrit les polices TMP, et on prend 5 photos (4 directions et le portail, tête levée de 18°).
+        private static int suspectsNoir = -1;
+        private static string resumeNoir = "";
+
+        private static int DiagnosticRectangleNoir(out string resume)
+        {
+            Vector3 oeil = Position("PresDeLaVictime") + Vector3.up * 0.9f;
+            var suspects = new List<string>();
+            var autres = new List<string>();
+            foreach (Renderer rendu in Object.FindObjectsByType<Renderer>(FindObjectsInactive.Exclude))
+            {
+                if (!rendu.enabled || !rendu.gameObject.activeInHierarchy || rendu is ParticleSystemRenderer) continue;
+                Bounds limites = rendu.bounds;
+                Vector3 vers = limites.center - oeil;
+                float distance = vers.magnitude;
+                if (distance < 1f || distance > 30f || limites.max.y < 1.6f) continue;
+                if (limites.size.magnitude / distance < 0.04f) continue; // Trop petit pour faire un rectangle d'environ 20°
+                if (Mathf.Atan2(limites.max.y - oeil.y, Plat(vers).magnitude) * Mathf.Rad2Deg < 3f) continue; // Pas au-dessus de l'horizon
+                string pourquoi = PourquoiNoir(rendu);
+                string ligne = $"{CheminDiagnostic(rendu.transform)} — à {distance:0.0} m, de {limites.min.y:0.0} à {limites.max.y:0.0} m de haut, " +
+                               $"taille {limites.size.x:0.00} × {limites.size.y:0.00} × {limites.size.z:0.00} m, {Materiaux(rendu)}";
+                if (pourquoi != null) suspects.Add($"[SUSPECT : {pourquoi}] {ligne}");
+                else autres.Add(ligne);
+            }
+            foreach (Canvas toile in Object.FindObjectsByType<Canvas>(FindObjectsInactive.Exclude))
+            {
+                if (!toile.isRootCanvas || toile.renderMode != RenderMode.WorldSpace || !toile.gameObject.activeInHierarchy) continue;
+                float distance = Vector3.Distance(toile.transform.position, oeil);
+                if (distance > 30f) continue;
+                bool sombre = false;
+                foreach (UnityEngine.UI.Graphic g in toile.GetComponentsInChildren<UnityEngine.UI.Graphic>())
+                    if (g.enabled && g.color.a > 0.5f && g.color.r + g.color.g + g.color.b < 0.45f && !(g is TMP_Text)) sombre = true;
+                string ligne = $"Toile {CheminDiagnostic(toile.transform)} — à {distance:0.0} m, à {toile.transform.position.y:0.0} m de haut{(sombre ? ", fond sombre" : "")}";
+                if (sombre) suspects.Add("[SUSPECT : toile à fond sombre] " + ligne);
+                else autres.Add(ligne);
+            }
+
+            var photos = new List<string>();
+            for (int i = 0; i < 4; i++)
+            {
+                string nom = $"28_rectangle_noir_{i * 90:000}";
+                ControleScene.Photo(nom, oeil, Quaternion.Euler(-18f, i * 90f, 0f));
+                photos.Add(nom);
+            }
+            var accident = Object.FindAnyObjectByType<AccidentVoiture>();
+            if (accident != null && accident.entreePortail != null)
+            {
+                Vector3 versPortail = Plat(accident.entreePortail.position - oeil);
+                if (versPortail.sqrMagnitude > 0.01f)
+                {
+                    ControleScene.Photo("28_rectangle_noir_portail", oeil, Quaternion.LookRotation(versPortail) * Quaternion.Euler(-18f, 0f, 0f));
+                    photos.Add("28_rectangle_noir_portail");
+                }
+            }
+
+            var texte = new StringBuilder();
+            texte.AppendLine("Diagnostic du rectangle noir (vidéo du 7 décembre, 112 – 116 s)");
+            texte.AppendLine($"Étape : {(ScenarioManager.Instance != null ? ScenarioManager.Instance.CurrentStep.ToString() : "?")} — œil à {oeil} (à genoux près de la victime), tête levée.");
+            texte.AppendLine($"Photos (Logs/Controle) : {string.Join(", ", photos)}");
+            texte.AppendLine();
+            texte.AppendLine($"SUSPECTS ({suspects.Count}) :");
+            foreach (string s in suspects) texte.AppendLine("  " + s);
+            texte.AppendLine();
+            texte.AppendLine($"Autres objets visibles en hauteur ({autres.Count}) :");
+            for (int i = 0; i < autres.Count && i < 400; i++) texte.AppendLine("  " + autres[i]);
+            texte.AppendLine();
+            texte.AppendLine("Polices TMP (un texte peut s'afficher en blocs noirs si son matériau ne marche pas sur le Quest) :");
+            var polices = new List<TMP_FontAsset>();
+            if (TMP_Settings.defaultFontAsset != null)
+            {
+                polices.Add(TMP_Settings.defaultFontAsset);
+                if (TMP_Settings.defaultFontAsset.fallbackFontAssetTable != null) polices.AddRange(TMP_Settings.defaultFontAsset.fallbackFontAssetTable);
+            }
+            if (TMP_Settings.fallbackFontAssets != null) polices.AddRange(TMP_Settings.fallbackFontAssets);
+            foreach (TMP_FontAsset police in polices)
+            {
+                if (police == null) continue;
+                Material m = police.material;
+                texte.AppendLine($"  {police.name} : {police.atlasPopulationMode}, fichier de police {(police.sourceFontFile != null ? "présent" : "absent")}, " +
+                                 $"atlas {(police.atlasTexture != null ? police.atlasTexture.width + " × " + police.atlasTexture.height : "absent")}, " +
+                                 $"shader {(m != null && m.shader != null ? m.shader.name + (m.shader.isSupported ? "" : " (NON pris en charge)") : "aucun")}");
+            }
+            string dossier = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "Logs", "Controle"));
+            Directory.CreateDirectory(dossier);
+            File.WriteAllText(Path.Combine(dossier, "rectangle_noir.txt"), texte.ToString(), Encoding.UTF8);
+
+            resume = $"{suspects.Count} suspect(s), {autres.Count} autre(s) objet(s) en hauteur — détail dans Logs/Controle/rectangle_noir.txt";
+            if (suspects.Count > 0) resume += " ; 1er : " + (suspects[0].Length > 220 ? suspects[0].Substring(0, 220) + "…" : suspects[0]);
+            return suspects.Count;
+        }
+
+        // Pourquoi ce rendu pourrait s'afficher en noir pur sur le Quest (null = rien de suspect)
+        private static string PourquoiNoir(Renderer rendu)
+        {
+            Material[] materiaux = rendu.sharedMaterials;
+            if (materiaux == null || materiaux.Length == 0) return "aucun matériau";
+            foreach (Material m in materiaux)
+            {
+                if (m == null) return "matériau manquant";
+                if (m.shader == null || !m.shader.isSupported) return $"shader non pris en charge ({(m.shader != null ? m.shader.name : "aucun")})";
+                string shader = m.shader.name;
+                if (shader.Contains("InternalError") || shader.StartsWith("Hidden/")) return $"shader d'erreur ({shader})";
+                if (shader.Contains("TextMeshPro") || shader.Contains("TMP")) continue; // Les textes sont décrits dans la liste
+                Color couleur = m.HasProperty("_BaseColor") ? m.GetColor("_BaseColor") : m.HasProperty("_Color") ? m.GetColor("_Color") : Color.white;
+                Texture image = m.HasProperty("_BaseMap") ? m.GetTexture("_BaseMap") : m.HasProperty("_MainTex") ? m.GetTexture("_MainTex") : null;
+                float luminance = 0.2126f * couleur.r + 0.7152f * couleur.g + 0.0722f * couleur.b;
+                if (luminance < 0.06f && couleur.a > 0.5f && image == null) return $"matériau presque noir ({m.name}, {shader})";
+            }
+            return null;
+        }
+
+        private static string Materiaux(Renderer rendu)
+        {
+            var noms = new List<string>();
+            foreach (Material m in rendu.sharedMaterials)
+                noms.Add(m != null ? $"{m.name} ({(m.shader != null ? m.shader.name : "sans shader")})" : "matériau manquant");
+            TMP_Text texte = rendu.GetComponent<TMP_Text>();
+            string ecrit = texte != null ? $", texte « {(texte.text.Length > 60 ? texte.text.Substring(0, 60) + "…" : texte.text)} »" : "";
+            return "matériaux : " + string.Join(", ", noms) + ecrit;
+        }
+
+        private static string CheminDiagnostic(Transform t)
+        {
+            string chemin = t.name;
+            for (Transform p = t.parent; p != null; p = p.parent) chemin = p.name + "/" + chemin;
+            return chemin;
+        }
+
         private static Transform Chercher(string chemin)
         {
             string[] morceaux = chemin.Split('/');
@@ -1124,6 +1818,16 @@ namespace PremiersGestes.EditorTools
             return t != null ? t.position : Vector3.zero;
         }
 
+        // À mi-chemin entre la borne du DEA et la victime, au sol (là où on lâche le DEA trop tôt)
+        private static Vector3 MiCheminDEA()
+        {
+            var p = Composant<PorterDEA>();
+            Vector3 borne = departDEA, victime = p != null && p.dea != null && p.dea.positionCible != null ? p.dea.positionCible.position : departDEA;
+            Vector3 milieu = Vector3.Lerp(borne, victime, 0.3f); // Plus près de la borne : bien dans le parc, loin du mur
+            milieu.y = victime.y;
+            return milieu;
+        }
+
         private static bool DEAProcheDeSaPlace()
         {
             var apporter = Composant<ApporterDEA>();
@@ -1131,6 +1835,35 @@ namespace PremiersGestes.EditorTools
             Renderer[] rendus = apporter.modeleDEA.GetComponentsInChildren<Renderer>();
             Vector3 centre = rendus.Length > 0 ? rendus[0].bounds.center : apporter.modeleDEA.position;
             return Vector3.Distance(Plat(centre), Plat(apporter.positionCible.position)) < 0.6f;
+        }
+
+        // La main droite pince au point donné. Si rien n'est attrapé, elle se rouvre puis repince (une image ouverte,
+        // une image fermée) : un pincement n'est compté que si le jeu a vu la main ouverte juste avant
+        private static bool Pincer(Vector3 point, Func<bool> attrape)
+        {
+            var mains = Composant<MainsJoueur>();
+            bool tenu = attrape();
+            mains.SimulerPince(1, point, tenu || !mains.Main(1).pince);
+            return tenu;
+        }
+
+        // La main droite (ou gauche) tendue devant le joueur, un peu plus bas que les yeux : visée vers le sol, à 2 m environ
+        private static Vector3 DevantLeJoueur(bool gauche = false)
+        {
+            Transform cam = Camera.main.transform;
+            Vector3 devant = Plat(cam.forward).normalized, droite = Plat(cam.right).normalized;
+            return cam.position + devant * 0.35f + Vector3.down * 0.35f + droite * (gauche ? -0.12f : 0.12f);
+        }
+
+        // Photo de la civière et de la victime, un peu en hauteur, du côté du joueur
+        private static void PhotoCiviere(string nom)
+        {
+            var e = Composant<Evacuation>();
+            Vector3 cible = e.civiere.position + Vector3.up * 0.6f;
+            Vector3 recul = Plat(Camera.main.transform.position - cible);
+            if (recul.sqrMagnitude < 0.01f) recul = -e.civiere.right;
+            Vector3 oeil = cible + recul.normalized * 2.4f + Vector3.up * 1.3f;
+            ControleScene.Photo(nom, oeil, Quaternion.LookRotation(cible - oeil));
         }
 
         private static Vector3 Plat(Vector3 v) => new Vector3(v.x, 0f, v.z);
@@ -1170,7 +1903,7 @@ namespace PremiersGestes.EditorTools
             float sol = origine.transform.position.y;
 
             var boites = new List<KeyValuePair<Transform, Vector3[]>>();
-            foreach (Renderer r in Object.FindObjectsByType<Renderer>(FindObjectsSortMode.None))
+            foreach (Renderer r in Object.FindObjectsByType<Renderer>())
             {
                 if (!r.enabled || !r.gameObject.activeInHierarchy || r is SkinnedMeshRenderer || r is ParticleSystemRenderer) continue;
                 if (r.transform.IsChildOf(origine.transform) || r.GetComponentInParent<Animator>() != null) continue;
@@ -1182,7 +1915,7 @@ namespace PremiersGestes.EditorTools
                     coins[i] = b.center + Vector3.Scale(b.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
                 boites.Add(new KeyValuePair<Transform, Vector3[]>(r.transform, coins));
             }
-            foreach (Canvas c in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+            foreach (Canvas c in Object.FindObjectsByType<Canvas>())
             {
                 if (!c.isRootCanvas || c.renderMode != RenderMode.WorldSpace || !c.gameObject.activeInHierarchy || c.transform.IsChildOf(origine.transform)) continue;
                 var coins = new Vector3[4];

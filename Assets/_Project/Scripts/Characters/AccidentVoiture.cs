@@ -51,6 +51,9 @@ namespace PremiersGestes.Characters
         [Tooltip("Des passants du parc qui s'approchent après l'accident.")]
         public ProceduralWalker[] badauds = new ProceduralWalker[0];
         public Transform[] placesBadauds = new Transform[0];
+        [Tooltip("Le passage du portail, côté parc puis côté rue (avant = du parc vers la rue). Les passants passent par le milieu " +
+                 "du portail au lieu de traverser la grille. Vide = tout droit.")]
+        public Transform entreePortail, sortiePortail;
 
         [Header("Dégager la vue")]
         [Tooltip("Visibles seulement à l'accueil (ex. le panneau de la zone d'entraînement, qui cache le portail).")]
@@ -283,8 +286,28 @@ namespace PremiersGestes.Characters
             {
                 if (badauds[i] == null || i >= placesBadauds.Length || placesBadauds[i] == null || badauds[i].IsWalking) continue;
                 ProceduralWalker badaud = badauds[i];
-                badaud.WalkTo(new[] { placesBadauds[i].position }, () => badaud.FaceTowards(couchee.position));
+                // Par le portail (pas à travers la grille) ; chacun un peu sur son côté pour ne pas se rentrer dedans
+                float decalage = i % 2 == 0 ? -0.35f : 0.35f;
+                badaud.WalkTo(Chemin(badaud.transform.position, placesBadauds[i].position, decalage), () => badaud.FaceTowards(couchee.position));
             }
+        }
+
+        /// <summary>
+        /// Le chemin de « depuis » à « vers » : par le milieu du portail si l'un est dans le parc et l'autre dans la rue
+        /// (la grille et le mur ne se traversent pas), sinon tout droit. « decalage » : de côté dans le portail (m).
+        /// </summary>
+        public Vector3[] Chemin(Vector3 depuis, Vector3 vers, float decalage = 0f)
+        {
+            if (entreePortail == null || sortiePortail == null) return new[] { vers };
+            Vector3 dehors = Vector3.ProjectOnPlane(sortiePortail.position - entreePortail.position, Vector3.up);
+            if (dehors.sqrMagnitude < 0.0001f) return new[] { vers };
+            dehors.Normalize();
+            Vector3 milieu = (entreePortail.position + sortiePortail.position) * 0.5f;
+            float a = Vector3.Dot(depuis - milieu, dehors), b = Vector3.Dot(vers - milieu, dehors);
+            Vector3 cote = Vector3.Cross(Vector3.up, dehors) * decalage;
+            if (a < 0f && b > 0f) return new[] { entreePortail.position + cote, sortiePortail.position + cote, vers };
+            if (a > 0f && b < 0f) return new[] { sortiePortail.position + cote, entreePortail.position + cote, vers };
+            return new[] { vers };
         }
 
         private IEnumerator Clignoter()

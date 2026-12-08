@@ -30,6 +30,21 @@ namespace PremiersGestes.Characters
 
         public bool IsWalking { get; private set; }
 
+        bool marcheGuidee;
+        /// <summary>
+        /// Il marche sur place (jambes et bras qui balancent) pendant qu'un autre script le déplace :
+        /// par exemple l'ambulancier qui pousse la civière avec le joueur.
+        /// </summary>
+        public bool MarcheGuidee
+        {
+            get => marcheGuidee;
+            set
+            {
+                if (marcheGuidee && !value && !IsWalking) RestPose();
+                marcheGuidee = value;
+            }
+        }
+
         readonly Queue<Vector3> path = new Queue<Vector3>();
         Action onArrived;
         float phase;
@@ -80,6 +95,7 @@ namespace PremiersGestes.Characters
 
         public void Stop()
         {
+            marcheGuidee = false;
             path.Clear();
             onArrived = null;
             IsWalking = false;
@@ -105,7 +121,11 @@ namespace PremiersGestes.Characters
 
         void Update()
         {
-            if (!IsWalking) return;
+            if (!IsWalking)
+            {
+                if (marcheGuidee) phase += Time.deltaTime * stepRate * Mathf.PI;
+                return;
+            }
 
             Vector3 target = path.Peek();
             Vector3 toTarget = target - transform.position;
@@ -138,7 +158,7 @@ namespace PremiersGestes.Characters
 
         void LateUpdate()
         {
-            if (!IsWalking || bones == null) return;
+            if ((!IsWalking && !marcheGuidee) || bones == null) return;
             float s = Mathf.Sin(phase);
             float ampleur = Mathf.Min(Allure, 1.6f); // … et plus amples
             Swing(0, s * legSwing * ampleur);

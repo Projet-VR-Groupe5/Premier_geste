@@ -52,7 +52,14 @@ namespace PremiersGestes.Interface
             if (sirene != null) StopCoroutine(sirene);
             sirene = null;
             source.Stop();
-            if (step == ScenarioStepId.End) sirene = StartCoroutine(Approcher());
+            // L'ambulance qui arrive en roulant porte sa propre sirène : celle-ci (un son seul qui approche) ne sert plus
+            if (step == ScenarioStepId.End && !AmbulanceAvecSirene()) sirene = StartCoroutine(Approcher());
+        }
+
+        private static bool AmbulanceAvecSirene()
+        {
+            var ambulancier = FindAnyObjectByType<PremiersGestes.Characters.Ambulancier>();
+            return ambulancier != null && ambulancier.ArriveeEnRoulant && ambulancier.sirene != null;
         }
 
         private IEnumerator Approcher()

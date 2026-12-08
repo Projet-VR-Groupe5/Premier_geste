@@ -6,7 +6,8 @@ namespace PremiersGestes.Interactions
     /// <summary>
     /// Déplace le défibrillateur (modèle + électrodes, bouton Choc et écran) :
     /// - le poser à côté de la victime (Apporter) ;
-    /// - le faire suivre un point, quand un passant le porte (Porter).
+    /// - le faire suivre un point, quand un passant ou le joueur le porte (Porter) ;
+    /// - le poser par terre là où le joueur le lâche (PoserIci).
     /// Sans passant dans la scène, le DEA est apporté tout seul au début de l'étape DEA.
     /// Au retour à l'accueil, il retourne à sa place (script ObjetReinitialisable).
     /// </summary>
@@ -48,13 +49,57 @@ namespace PremiersGestes.Interactions
             Debug.Log("[DEA] Le défibrillateur est posé à côté de la victime.");
         }
 
-        /// <summary>Le DEA suit ce point (le passant le porte devant lui).</summary>
+        /// <summary>Le DEA suit ce point (le passant le porte devant lui, ou le joueur à la main).</summary>
         public void Porter(Vector3 point)
         {
             if (modeleDEA == null) return;
             Vector3 deplacement = point - Centre(modeleDEA);
             modeleDEA.position += deplacement;
             if (piecesDEA != null) piecesDEA.position += deplacement;
+        }
+
+        /// <summary>
+        /// Le DEA est posé à côté de la victime (à moins d'un mètre de sa place, au sol) :
+        /// on peut prendre les électrodes.
+        /// </summary>
+        public bool ACoteDeLaVictime
+        {
+            get
+            {
+                if (modeleDEA == null || positionCible == null) return true;
+                Bounds forme = Limites(modeleDEA);
+                Vector3 ecart = forme.center - positionCible.position;
+                ecart.y = 0f;
+                return ecart.magnitude < 1f && forme.min.y < positionCible.position.y + 0.3f;
+            }
+        }
+
+        /// <summary>La boîte qui englobe le DEA (pour savoir où est son dessus, sa poignée).</summary>
+        public Bounds Forme => modeleDEA != null ? Limites(modeleDEA) : new Bounds(transform.position, Vector3.zero);
+
+        /// <summary>Le joueur lâche le DEA loin de la victime : il tombe au sol, sous le point où il était.</summary>
+        public void PoserIci(Vector3 point)
+        {
+            if (modeleDEA == null) return;
+            Porter(point);
+            Bounds forme = Limites(modeleDEA);
+            float sol = positionCible != null ? positionCible.position.y : forme.min.y;
+            // Le sol sous le DEA (on ne compte pas le DEA lui-même, ni les poignées et zones à attraper)
+            RaycastHit[] touches = Physics.RaycastAll(forme.center + Vector3.up * 0.5f, Vector3.down, 30f, ~0, QueryTriggerInteraction.Ignore);
+            float plusPres = float.MaxValue;
+            foreach (RaycastHit touche in touches)
+            {
+                Transform t = touche.collider.transform;
+                if (t.IsChildOf(modeleDEA) || (piecesDEA != null && t.IsChildOf(piecesDEA)) || touche.collider.GetComponentInParent<Poignee>() != null) continue;
+                if (touche.point.y > forme.min.y + 0.05f) continue; // Au-dessus du dessous du DEA : c'est la main, la borne… pas le sol
+                if (touche.distance >= plusPres) continue;
+                plusPres = touche.distance;
+                sol = touche.point.y;
+            }
+            float ecart = sol + 0.005f - forme.min.y;
+            modeleDEA.position += Vector3.up * ecart;
+            if (piecesDEA != null) piecesDEA.position += Vector3.up * ecart;
+            Debug.Log("[DEA] Posé au sol, loin de la victime.");
         }
 
         private void Deplacer(Vector3 cible)

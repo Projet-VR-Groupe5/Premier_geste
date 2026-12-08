@@ -27,11 +27,11 @@ namespace PremiersGestes.Interface
 
         [Tooltip("Distance entre le joueur et le bilan quand il apparaît (en mètres).")]
         [Range(0.8f, 3f)]
-        public float distance = 1.5f;
+        public float distance = 1.3f;
 
         [Tooltip("Décalage sur le côté (en degrés, vers la gauche) : la scène reste visible devant le joueur (l'ambulancier qui masse).")]
         [Range(0f, 60f)]
-        public float decalageCote = 35f;
+        public float decalageCote = 10f;
 
         private static readonly string[] Faits =
         {
@@ -49,6 +49,7 @@ namespace PremiersGestes.Interface
 
         private readonly Dictionary<ScenarioStepId, float> durees = new Dictionary<ScenarioStepId, float>();
         private float debut = -1f;
+        private float fin = -1f; // Le choc du DEA : le chronomètre s'arrête (la suite, c'est l'évacuation)
         private float debutEtape;
         private int recommencements;
         private ScenarioStepId? derniereEtape;
@@ -110,14 +111,19 @@ namespace PremiersGestes.Interface
             derniereEtape = step;
 
             if (step == ScenarioStepId.End)
-                Afficher();
+            {
+                fin = Time.time;
+                // La nouvelle fin : le bilan attend que le joueur soit monté dans l'ambulance (Evacuation l'affiche)
+                if (!PremiersGestes.Characters.Evacuation.AttendLaFin) Afficher();
+                else if (panneau != gameObject) panneau.SetActive(false);
+            }
             else if (panneau != gameObject)
                 panneau.SetActive(false);
         }
 
         private void Afficher()
         {
-            float total = debut < 0f ? 0f : Time.time - debut;
+            float total = debut < 0f ? 0f : (fin > debut ? fin : Time.time) - debut;
             string ligneTemps = $"Temps total : {Duree(total)}";
             if (compteur != null && compteur.PremiereCompression > 0f && debut > 0f)
                 ligneTemps += $"\n1re compression après {Duree(compteur.PremiereCompression - debut)}";
@@ -187,6 +193,12 @@ namespace PremiersGestes.Interface
             return minutes > 0 ? $"{minutes} min {reste:00} s" : $"{reste} s";
         }
 
+        /// <summary>Montre le bilan devant le joueur (à la toute fin : dans l'ambulance, après l'évacuation).</summary>
+        public void Montrer()
+        {
+            if (ScenarioManager.Instance != null && ScenarioManager.Instance.CurrentStep == ScenarioStepId.End) Afficher();
+        }
+
         /// <summary>Appelé par le compteur de RCR à la fin des compressions.</summary>
         public void AfficherCompressions(string resultat)
         {
@@ -205,8 +217,8 @@ namespace PremiersGestes.Interface
                 ScenarioManager.Instance.BackToHome();
         }
 
-        // Le bilan apparaît un peu sur le côté et un peu plus bas que le regard : on le lit en tournant la tête,
-        // et la scène (l'ambulancier qui prend le relais) reste visible droit devant
+        // Le bilan apparaît presque droit devant (10° sur le côté), un peu plus bas que le regard.
+        // Vidéo du 7 décembre : à 35° et 1,5 m, il apparaissait coupé, en haut à gauche de la vue.
         private void PlacerDevantLeJoueur()
         {
             Transform cam = cameraJoueur;

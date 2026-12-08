@@ -8,8 +8,9 @@ using UnityEngine.XR.Interaction.Toolkit.Interactables;
 namespace PremiersGestes.Interactions
 {
     /// <summary>
-    /// Étape « Alerter » (CallForHelp) : quand le joueur prend le téléphone, le répartiteur du 911 parle
-    /// depuis le téléphone (son 3D), puis l'étape est terminée.
+    /// Étape « Alerter » (CallForHelp) : quand le joueur touche « APPELER LE 911 » sur sa montre (ou prend le téléphone,
+    /// s'il est encore dans la poche), le répartiteur du 911 parle, puis l'étape est terminée.
+    /// Ce qu'il dit s'affiche en sous-titres et sur l'écran de la montre (RepliqueEnCours).
     /// À placer sur le téléphone (Telephone_VR), avec un XR Grab Interactable, un Rigidbody et un Collider.
     /// </summary>
     [RequireComponent(typeof(XRGrabInteractable))]
@@ -48,6 +49,12 @@ namespace PremiersGestes.Interactions
         /// <summary>Vrai pendant que le répartiteur parle (l'aide automatique attend la fin de l'appel).</summary>
         public bool AppelEnCours => appel != null;
 
+        /// <summary>Ce que dit le répartiteur en ce moment (affiché aussi sur l'écran de la montre).</summary>
+        public string RepliqueEnCours { get; private set; } = "";
+
+        /// <summary>Quand l'appel a commencé (Time.time), pour afficher sa durée.</summary>
+        public float DebutAppel { get; private set; }
+
         private void Awake()
         {
             grab = GetComponent<XRGrabInteractable>();
@@ -85,6 +92,8 @@ namespace PremiersGestes.Interactions
         {
             if (GuideVocal.Instance != null) GuideVocal.Instance.Arreter(); // Une seule voix à la fois
             enAppel = true;
+            DebutAppel = Time.time;
+            RepliqueEnCours = "";
 
             // Une voix par sous-titre (Repartiteur_01, _02…) : chaque phrase s'affiche pendant qu'elle est dite
             int nombreVoix = 0;
@@ -95,7 +104,7 @@ namespace PremiersGestes.Interactions
             {
                 for (int i = 0; i < repliques.Length; i++)
                 {
-                    sousTitres.Dire(textesRepliques[i]);
+                    Dire(textesRepliques[i]);
                     hautParleur.clip = repliques[i];
                     hautParleur.Play();
                     yield return new WaitForSeconds(Mathf.Max(repliques[i].length + pauseEntreRepliques, 1.5f));
@@ -142,6 +151,7 @@ namespace PremiersGestes.Interactions
         private void Finir()
         {
             enAppel = false;
+            RepliqueEnCours = "";
             if (sousTitres != null) sousTitres.Masquer();
 
             appel = null;
@@ -154,14 +164,21 @@ namespace PremiersGestes.Interactions
             foreach (string texte in textesRepliques)
             {
                 if (!enAppel) yield break; // Appel interrompu (étape changée ou recommencée)
-                sousTitres.Dire(texte);
+                Dire(texte);
                 yield return new WaitForSeconds(parReplique);
             }
+        }
+
+        private void Dire(string texte)
+        {
+            RepliqueEnCours = texte;
+            if (sousTitres != null) sousTitres.Dire(texte);
         }
 
         private void Raccrocher()
         {
             enAppel = false;
+            RepliqueEnCours = "";
             if (appel != null) StopCoroutine(appel);
             appel = null;
             hautParleur.Stop();
