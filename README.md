@@ -4,11 +4,22 @@ Application de réalité virtuelle pour **Meta Quest 3** qui permet de pratiquer
 
 Projet de cours **INFO4900 – Réalité virtuelle et technologies immersives**.
 
-> 📸 _Capture d'écran à ajouter (jalon 5)._
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/montre.gif" alt="On touche Commencer sur la montre au poignet, puis l'accident se produit devant le joueur" width="100%"><br><b>La montre</b> : on touche « Commencer », l'accident se produit.</td>
+    <td width="50%"><img src="docs/images/rcr.gif" alt="Massage cardiaque avec les mains, la jauge affiche le compte et le rythme" width="100%"><br><b>La RCR</b> : 30 compressions, la jauge guide le rythme.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/dea.gif" alt="Pose des deux électrodes du DEA sur la poitrine, puis analyse" width="100%"><br><b>Le DEA</b> : poser les électrodes, puis l'analyse et le choc.</td>
+    <td width="50%"><img src="docs/images/civiere.gif" alt="Le joueur et l'ambulancier soulèvent la victime sur la civière" width="100%"><br><b>L'évacuation</b> : soulever la victime à deux sur la civière.</td>
+  </tr>
+</table>
 
 ## Vidéo de démonstration
 
-_À compléter au jalon 5 par Aina : lien vers la vidéo tournée sur le Meta Quest 3._
+[![Vidéo de démonstration de Premiers Gestes, tournée sur le Meta Quest 3](https://img.youtube.com/vi/aEQkgAed4S4/hqdefault.jpg)](https://youtu.be/aEQkgAed4S4)
+
+Le scénario complet, tourné sur le Meta Quest 3 : [regarder sur YouTube](https://youtu.be/aEQkgAed4S4).
 
 ## Équipe et rôles
 
@@ -18,7 +29,7 @@ _À compléter au jalon 5 par Aina : lien vers la vidéo tournée sur le Meta Qu
 | Yohann | Responsable des interactions VR | Copernic67 |
 | Abdelmoghite Zerane | Responsable locomotion, ergonomie et interface | zabdelmoghite-dotcom |
 | Ilyas | Responsable environnement et systèmes | moutadiilyas |
-| Aina | Responsable tests, build et performance | _à compléter_ |
+| Aina | Responsable tests, build et performance | Bounii |
 
 ## Objectif et scénario d'utilisation
 
@@ -183,7 +194,17 @@ _À compléter._
 _À compléter._
 
 ### Tests, build, performance et analyse des compressions – Aina
-_À compléter._
+
+- **Analyse des compressions** (`CompteurCompressions`, `Scripts/Interactions`). Le compteur ne démarre que quand les deux mains sont posées l'une sur l'autre au centre de la poitrine : les deux manettes, ou les vraies mains suivies par le casque. Pour chaque compression, il mesure la **profondeur** (la descente des mains, bonne à partir de 5 cm) et le **rythme** (bon entre 100 et 120 par minute ; une pause de plus de 2 s ne compte pas dans la moyenne). La jauge affiche le compte, le rythme et un conseil : « Appuie plus fort ! », « Plus vite ! », « Moins vite ! » ou « Bien ! ». Après 30 compressions, l'étape se termine et le résultat (bonnes compressions, rythme moyen) part au bilan.
+- **Build Quest** (`QuestBuild`, `Scripts/Editor/Build`). **Premiers Gestes → Build → Préparer le projet pour le Quest** règle le nom, la version et la scène du build (Main seule), et limite les textures des personnages Mixamo à 1024 pixels en compression ASTC (elles étaient en 4096). **Construire l'APK Quest** fait le build Android en un clic.
+- **Tests au casque.** Chaque séance suit la même feuille de route, du bouton Commencer jusqu'au bilan dans l'ambulance : Commencer → Sécuriser → Vérifier → Alerter → RCR → DEA → relais de l'ambulancier → civière → bilan → rejouer (tout doit revenir à sa place). Chaque test est filmé, puis la vidéo est découpée en extraits et analysée image par image avec MATLAB. Chaque problème trouvé devient une issue (`[v1]`, `[v2]`), avec sa cause avant la correction.
+- **Test automatique** (`TestScenarioAuto`, `Scripts/Editor`). **Premiers Gestes → Tester le scénario automatiquement** joue tout le scénario en mode Play à la place du joueur et fait 201 vérifications ; rapport dans `Logs/Controle/test_scenario.txt`. On le lance avant chaque build pour ne jamais emporter une version cassée au casque.
+
+**Comment tester :**
+
+- Tout le scénario sans casque : **Premiers Gestes → Tester le scénario automatiquement**, puis lire `Logs/Controle/test_scenario.txt`.
+- La RCR seule : **Premiers Gestes → Essayer directement → Massage cardiaque (RCR)** ; en Play, la touche **F8** fait une compression parfaite.
+- Au casque : installer l'APK de la dernière Release et suivre la feuille de route ci-dessus.
 
 ## Choix techniques
 
@@ -206,7 +227,38 @@ _À compléter._
 
 ## Performance et confort
 
-_À compléter au jalon 4 par Aina : tableau des mesures par build (images par seconde moyennes, pires chutes, scène concernée)._
+**Objectif :** 72 images par seconde, la fréquence du Quest 3. Chaque image doit donc être prête en moins de **13,9 ms** ; au-delà, l'image saccade et peut donner mal au cœur.
+
+**Ce qui a allégé le projet :**
+
+- Textures des personnages Mixamo ramenées de 4096 à 1024 pixels et compressées en ASTC pour le casque : 16 fois moins de pixels par texture, sans différence visible à plus d'un mètre (`QuestBuild`).
+- Une seule scène dans le build (Main).
+- Les objets de l'intérieur de l'ambulance restent cachés jusqu'au fondu de la fin.
+
+**Résultat :** au casque, pendant les séances de test, l'application tourne à **72 Hz** de façon stable, du bouton Commencer jusqu'au bilan, sans saccade ressentie.
+
+**Mesures dans Unity** (plusieurs parties enregistrées, une ligne par seconde, environ 1 800 secondes de jeu, de l'accueil jusqu'à la RCR) :
+
+- **Temps d'une image : 2,5 à 3,5 ms en moyenne**, soit 4 à 5 fois moins que le budget de 13,9 ms. Même le pire pic relevé (14 ms, une seule fois, pendant le chargement de l'accueil) reste au niveau du budget.
+- **Le GPU n'est jamais le goulot** : moins de 1 ms par image en moyenne, 2,4 ms au pire.
+- **La scène s'est allégée** : entre les premières et les dernières parties, le nombre de triangles affichés a été divisé par plus de 2 (de 1,4 million à moins de 700 000), les changements de matériau (SetPass) par 3 (de 85 à 31 au plus) et la mémoire utilisée par plus de 2 (de 3,9 à 1,7 Go).
+
+**Confort :**
+
+- Téléportation et rotation par crans de 45° (pas de rotation continue), marche au joystick gauche à vitesse de marche (1,4 m/s), sans saut ni gravité.
+- Fondu au noir quand le jeu déplace le joueur (début du scénario, montée dans l'ambulance).
+- Interfaces dans le monde et jamais devant la victime : montre au poignet, panneau de consignes sur le côté, sous-titres du 911 un peu sous le regard.
+- Mode assis : la vue remonte à hauteur d'adulte debout pour jouer sur une chaise.
+- Le disque bleu de téléportation disparaît quand on est dessus, pour ne pas cacher la victime.
+
+**Notes et expériences :**
+
+- **Mon rôle, en résumé :** tester le projet au casque, trouver et décrire les bugs, proposer leurs corrections, faire les différents builds, filmer les tests, puis monter la vidéo de démonstration et créer les GIF.
+- La plupart des corrections de bugs que j'ai proposées ou auxquelles j'ai participé ont été faites en direct avec Emile, sur les ordinateurs communs pendant les réunions en présentiel. C'est pour ça qu'il y a peu de commits à mon nom dans `main` : ces corrections y sont arrivées par les pull requests d'Emile.
+- Les corrections que j'ai proposées et faites de mon côté sont visibles dans les branches de correction de bugs, et pas seulement (par exemple, le testeur de performance : je l'ai gardé dans une branche de correction et sur mon ordinateur, mais pas dans `main`, car il servait seulement aux tests et ne mérite pas, selon moi, d'être dans le projet final).
+- Dans les Releases, je n'ai publié que 3 builds : ce sont, selon moi, les versions où l'on voit vraiment nos changements. Les autres builds, faits pour les nombreux tests, sont en pré-release plutôt qu'en release.
+
+Un grand merci à **Emile** pour tout ce qu'il a fait avancer dans le projet, et pour son aide pendant les tests qu'on a faits tous les deux !
 
 ## Limitations connues
 
