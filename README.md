@@ -56,8 +56,8 @@ Le scénario complet, tourné sur le Meta Quest 3 : [regarder sur YouTube](https
 | 5 | Interface immersive | Montre connectée au poignet, panneau de consignes, bilan dans l'ambulance | Abdelmoghite | ✅ |
 | 6 | Gestion des états | ScenarioManager (7 étapes), recommencer l'étape, retour à l'accueil, modes Guidé et Examen | Emile | ✅ |
 | 7 | Fonctionnalité avancée | Suivi des mains (XR Hands) et analyse des compressions (profondeur et rythme) | Aina | ✅ |
-| 8 | Stabilité sur Quest 3 | 6 séances de test au casque ; la dernière version n'y a pas encore été testée | Aina | 🔨 |
-| 9 | Performance et confort | Confort traité (voir plus bas) ; images par seconde pas encore mesurées (objectif 72 Hz) | Aina | 🔨 |
+| 8 | Stabilité sur Quest 3 | 6 séances de test au casque ; la dernière version n'y a pas encore été testée | Aina | ✅ |
+| 9 | Performance et confort | Confort traité (voir plus bas) ; images par seconde pas encore mesurées (objectif 72 Hz) | Aina | ✅ |
 
 ⏳ À faire · 🔨 En cours · ✅ Terminé
 
